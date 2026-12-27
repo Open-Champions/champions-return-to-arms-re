@@ -197,6 +197,11 @@ class Gs {
     uint32_t cur_approx = 0;            // AP_ bits of the state being drawn with
     std::set<uint32_t> restore_tried;
     int cur_picture_height = 0;
+    int cur_cut[2] = {0, 0};            // the scissor's y0, y1 as sent; cur.scissor differs for some woven sprites
+    struct Cut { uint64_t frame = 0; int sent[2] = {0, 0}, held[2] = {0, 0}; };
+    std::unordered_map<uint64_t, Cut> cuts;     // the scissor each woven sprite had in the last frame
+    void steady_cut(const Queued& a, const Queued& b, int field_shift, int (&y)[2]);
+    void set_cut(int y0, int y1);
     std::unordered_map<uint64_t, Texture> textures;     // by content key
     uint32_t next_texture = 1;
     Texture* texture_for(uint64_t tex0, uint64_t texa);
