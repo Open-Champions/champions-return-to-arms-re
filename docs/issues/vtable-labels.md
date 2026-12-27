@@ -367,10 +367,11 @@ Text that describes the old tool or the old list:
   calls to it at 0x2f4e2c and 0x2f6364 go there), but `symbols/monsters.tsv` and the
   `LostSoul` row of `docs/monsters.md` section 3.2 give 0x293228. This is a wrong address,
   not a wrong class, so the row was left alone. 0x2931bc has no name.
-- **`rtti_classes.txt`** (not in my files) has 403 lines, of which 6 are not class names
-  (strings that only look like mangled names), and it lacks 6 classes that have a
+- **`rtti_classes.txt`** (not in my files) had 403 lines, of which 6 were not class names
+  (strings that only look like mangled names), and it lacked 6 classes that have a
   descriptor: `Cazic`, `Creature`, `RedDragon`, `Weapon2`, `WeaponShield`, `Wheel`. All
-  six are in `vtables.txt`.
+  six are in `vtables.txt`. Corrected 2026-12-27: the list is now the 402 classes named in
+  `vtables.txt` and `WeaponCommon`, which has no table.
 - **Notes in symbol rows.** Only rows with a wrong name were edited. A scan of all notes
   for "vtable 0x… slot N", "slot N of Class" and "Class (vtable 0x…)" found no other note
   that contradicts the corrected list.
