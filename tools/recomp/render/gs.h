@@ -73,7 +73,7 @@ class Gs {
     uint64_t texture_budget = 96u << 20;    // bytes of RGBA held before idle textures go early
     // Asked once per new texture: the size of the picture in the texture at this TBP0, from
     // the game's own header (false: not known).
-    std::function<bool(uint32_t tbp, int& width, int& height)> picture_size;
+    std::function<bool(uint32_t tbp, int named_w, int named_h, int& width, int& height)> picture_size;
     // Asked once per address when a draw names a texture nothing was sent for: send it
     // (through gif(3, ...)) if the machine still has it.
     std::function<bool(uint32_t tbp)> restore_texture;

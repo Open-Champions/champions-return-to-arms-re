@@ -1112,7 +1112,7 @@ Gs::Texture* Gs::texture_for(uint64_t tex0, uint64_t texa) {
         known.last_used = frames_ended;
         if (!known.height_known && picture_size) {
             int pw = 0, ph = 0;
-            if (picture_size(tbp, pw, ph)) {
+            if (picture_size(tbp, 1 << tw, 1 << th, pw, ph)) {
                 known.height_known = true;
                 if (ph > 0 && ph <= known.height) known.picture_height = ph;
             }
@@ -1191,7 +1191,7 @@ Gs::Texture* Gs::texture_for(uint64_t tex0, uint64_t texa) {
     stats.texture_bytes += (uint64_t)width * height * 4;
     stats.textures_held = textures.size() + 1;
     int pw = 0, ph = 0;
-    if (picture_size && picture_size(tbp, pw, ph)) {
+    if (picture_size && picture_size(tbp, named_w, named_h, pw, ph)) {
         t.height_known = true;
         if (ph > 0 && ph <= height) t.picture_height = ph;
     }
@@ -1281,7 +1281,7 @@ void Gs::rebuild_state() {
     // the game's own HUD layer switched off: what its draw functions put into the 3-D buffer without a depth test
     if (hide_edge && cur_wide && c.ztst == 1 && layout.mode() == Layout::M_EDGE) g_skip_draw = true;
     if (hide_text && cur_wide && c.ztst == 1 && layout.mode() == Layout::M_TEXT) g_skip_draw = true;
-    if (cur_wide && layout.active() && ((cur_path != 0 && c.ztst == 1) || layout.mode() == Layout::M_MENU3D)) {
+    if (cur_wide && layout.active() && (((cur_path != 0 || layout.mode() == Layout::M_EDGE) && c.ztst == 1) || layout.mode() == Layout::M_MENU3D)) {
         float x0 = (float)c.scissor[0], x1 = (float)c.scissor[2];
         if (layout.scissor(x0, x1)) { c.scissor_moved = true; c.scissor_x[0] = x0; c.scissor_x[1] = x1; }
     }
@@ -1490,9 +1490,9 @@ bool Gs::triangle_run(const uint32_t* data, uint32_t nloop, uint32_t nreg, uint6
                     cur = c;
                 }
                 // In a wide picture the 2-D layer is put back into shape primitive by
-                // primitive (layout.h): everything built on the CPU, and a 3-D figure
-                // inside a menu.  Triangles VU1 kicks otherwise are left as they are.
-                layout_each = cur_wide && layout.active() && (cur_path != 0 || layout.mode() == Layout::M_MENU3D);
+                // primitive (layout.h): everything built on the CPU, a 3-D figure inside a
+                // menu, and the HUD's map.  Triangles VU1 kicks otherwise are left as they are.
+                layout_each = cur_wide && layout.active() && (cur_path != 0 || layout.mode() == Layout::M_MENU3D || layout.mode() == Layout::M_EDGE);
                 tme = cmd_tme; fst = cmd_fst; iip = cmd_iip;
             }
             if (!g_skip_draw) {
