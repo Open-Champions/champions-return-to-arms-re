@@ -8,8 +8,8 @@ little endian unless noted. "Unknown" means nobody has looked yet.
 | `.GOB` archive | understood | `tools/gob.py` |
 | `.LMP` lump | understood | `tools/gob.py` |
 | `script.scr` level script | understood, all 51 opcodes in use decoded | `tools/scr.py` |
-| `.cut` cutscene | header and key records understood; most camera key types unnamed | none yet |
-| `objects.ob` object placement | property strings readable; record layout given below (from `docs/issues/sync-breakers.md`) | none yet |
+| `.cut` cutscene | header and key records understood; camera, dialog and object key types in [engine.md](engine.md), "Key types" | none yet |
+| `objects.ob` object placement | understood: record layout below and in [data-tables.md](data-tables.md) 7.3 | `tools/ref_levels.py` (`parse_objects`), `tools/objects_census.py` |
 | `.dbin` dialog trees | understood: 0x448-byte nodes with condition script, text key, voice name, speaker and choices — see [formats/anim-audio.md](formats/anim-audio.md); the machine that runs them: [dialog.md](dialog.md) | `tools/anim_audio_info.py`, `tools/ref_dialog.py`, `tools/dialog_census.py` |
 | `*_dialog.bin` voice-stream directory, `.VAT` streams, `.vag` samples | understood: PS2 ADPCM throughout; directory gives offset, rate, stereo flag and language | `tools/anim_audio_info.py` (can decode to WAV) |
 | `.anm` animation | understood: bind offsets, joint hierarchy, velocity-coded key stream at 60 ticks per second; not yet compared against the game on screen | `tools/anim_audio_info.py` (can dump tracks to CSV) |
