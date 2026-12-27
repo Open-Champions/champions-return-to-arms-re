@@ -81,7 +81,16 @@ class TexIndex {
     // blocks behind the texture's first block when a 256-colour palette comes first (flag
     // 0x0004), 1 block behind a 16-colour palette (flag 0x2000), and at the first block
     // itself when there is no palette (a 32-bit picture: the bag's item pictures).
-    bool resident_at(uint32_t tbp, TexHeader& out) {
+    // Several headers can carry one block number: a texture that lost its blocks keeps the number,
+    // and one whose level or screen was unloaded stays in this list.  So a header must also fit
+    // the size TEX0 names (the picture rounded up to powers of two); the models' own textures
+    // are all named 1024 x 1024, which says nothing about the picture.
+    static bool fits(const uint8_t* h, uint32_t named_w, uint32_t named_h) {
+        if (!named_w || !named_h || (named_w == 1024 && named_h == 1024)) return true;
+        return round_up(u16(h)) == named_w && round_up(u16(h + 2)) == named_h;
+    }
+    static uint32_t round_up(uint32_t v) { uint32_t p = 1; while (p < v) p <<= 1; return p; }
+    bool resident_at(uint32_t tbp, TexHeader& out, uint32_t named_w = 0, uint32_t named_h = 0) {
         if (!ram) return false;
         for (int pass = 0; pass < 2; pass++) {
             bool found = false;
@@ -90,7 +99,7 @@ class TexIndex {
                 if (u16(ram + h + 0x0a) != 0xa7fb) continue;
                 uint16_t flags = u16(ram + h + 8);
                 uint32_t behind = (flags & 0x0004) ? 4 : (flags & 0x2000) ? 1 : 0;
-                if ((uint32_t)u16(ram + h + 0x18) + behind != tbp) continue;
+                if ((uint32_t)u16(ram + h + 0x18) + behind != tbp || !fits(ram + h, named_w, named_h)) continue;
                 int32_t used = (int32_t)u32(ram + h + 0x1c);
                 if (!found || used > best) { out = read(h); best = used; found = true; }
             }

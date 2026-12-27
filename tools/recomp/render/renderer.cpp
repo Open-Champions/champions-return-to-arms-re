@@ -72,7 +72,7 @@ void Renderer::vblank(unsigned, uint64_t number) {
 void Renderer::set_memory(const uint8_t* ram, uint32_t size) {
     index.ram = ram;
     index.size = size;
-    gs.picture_size = [this](uint32_t tbp, int& width, int& height) {
+    gs.picture_size = [this](uint32_t tbp, int named_w, int named_h, int& width, int& height) {
         TexHeader h;
         // a block nothing was found for is asked for again only when more headers are
         // known (each failed lookup makes whoever keeps the list look through memory)
@@ -84,7 +84,7 @@ void Renderer::set_memory(const uint8_t* ram, uint32_t size) {
         const uint64_t again = index.auto_rescan ? 30 : retry;
         if (failed != picture_failed.end() && failed->second.headers == index.headers.size() && blanks - failed->second.blank < again) return false;
         static const bool log = getenv("RTA_PICTURE_LOG") != nullptr;      // (debugging: which lookups fail, and for how long)
-        if (!index.resident_at(tbp, h)) {
+        if (!index.resident_at(tbp, h, (uint32_t)named_w, (uint32_t)named_h)) {
             if (log && failed == picture_failed.end()) fprintf(stderr, "picture: block %u not found at blank %llu (%zu headers)\n", tbp, (unsigned long long)blanks, index.headers.size());
             uint64_t first = failed != picture_failed.end() ? failed->second.first : blanks;
             picture_failed[tbp] = {index.headers.size(), blanks, first};

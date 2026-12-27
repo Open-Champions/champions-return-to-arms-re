@@ -20,11 +20,12 @@
 //
 //   EDGE       the HUD: what a call draws is split into clusters along x, and a cluster
 //              in the left third keeps its distance to the left edge, one in the right
-//              third to the right edge, the rest stays centred
+//              third to the right edge, the rest stays centred (the map's own tiles, which
+//              VU1 kicks, together with the markers the CPU puts on them)
 //   WORLD      2-D things at places in the world (names, floating numbers): a cluster is
 //              narrowed about its own centre
-//   BILLBOARD  quads and fans at places in the world (glows, heat haze): each strip or fan
-//              narrowed about its own centre
+//   BILLBOARD  quads and fans at places in the world (glows, heat haze): each quad, strip or
+//              fan narrowed about its own centre (one PRIM can hold many quads)
 //   MENU3D     a 3-D figure inside a 4:3 menu (the inventory): the game projects it 4:3
 //              and all of it is centred like the menu around it
 //
@@ -79,7 +80,7 @@ struct Layout {
             moved_2d++;
             return;
         }
-        if (path == 0) {
+        if (path == 0 && (sprite || m != M_EDGE || !depth_always)) {
             if (sprite) { scale(v, first, count, (x0 + x1) * 0.5f); moved_sprites++; }
             return;
         }
@@ -87,7 +88,11 @@ struct Layout {
             if (sprite) { scale(v, first, count, (x0 + x1) * 0.5f); moved_sprites++; return; }
             if (!pending.empty() && (pending_kind != M_BILLBOARD || pending_strip != strip)) flush(v);
             pending_kind = M_BILLBOARD; pending_strip = strip;
-            pending.push_back({first, count, x0, x1});
+            // the glows of one texture come as one list of quads: a triangle that has no edge in
+            // common with the one before it starts another quad.  (Narrowed about the middle of
+            // the whole list, every puff of smoke jumped when one of them came or went.)
+            bool joined = !pending.empty() && share_edge(v, pending.back().first, pending.back().count, first, count);
+            pending.push_back({first, count, x0, x1, joined});
             return;
         }
         if (!depth_always) {
@@ -98,7 +103,7 @@ struct Layout {
         if (m == M_EDGE || m == M_WORLD) {
             if (!pending.empty() && pending_kind != m) flush(v);
             pending_kind = m;
-            pending.push_back({first, count, x0, x1});
+            pending.push_back({first, count, x0, x1, false});
             return;
         }
         scale(v, first, count, width * 0.5f);
@@ -118,10 +123,12 @@ struct Layout {
     void flush(std::vector<Vertex>& v) {
         if (pending.empty()) return;
         if (pending_kind == M_BILLBOARD) {
-            float x0 = pending[0].x0, x1 = pending[0].x1;
-            for (const Piece& p : pending) { x0 = std::min(x0, p.x0); x1 = std::max(x1, p.x1); }
-            for (const Piece& p : pending) scale(v, p.first, p.count, (x0 + x1) * 0.5f);
-            moved_sprites++;
+            for (size_t start = 0, end; start < pending.size(); start = end) {
+                float x0 = pending[start].x0, x1 = pending[start].x1;
+                for (end = start + 1; end < pending.size() && pending[end].joined; end++) { x0 = std::min(x0, pending[end].x0); x1 = std::max(x1, pending[end].x1); }
+                for (size_t i = start; i < end; i++) scale(v, pending[i].first, pending[i].count, (x0 + x1) * 0.5f);
+                moved_sprites++;
+            }
         } else {
             // clusters along x: pieces whose extents lie within `gap` of one another
             float gap = pending_kind == M_EDGE ? 64.0f : 12.0f;
@@ -145,11 +152,18 @@ struct Layout {
     }
 
   private:
-    struct Piece { uint32_t first, count; float x0, x1; };
+    struct Piece { uint32_t first, count; float x0, x1; bool joined; };
     std::vector<Piece> pending;
     std::vector<uint32_t> order;
     int pending_kind = 0;
     uint32_t pending_strip = 0;
+    static bool share_edge(const std::vector<Vertex>& v, uint32_t a, uint32_t na, uint32_t b, uint32_t nb) {
+        int same = 0;
+        for (uint32_t i = 0; i < nb; i++)
+            for (uint32_t j = 0; j < na; j++)
+                if (v[a + j].x == v[b + i].x && v[a + j].y == v[b + i].y) { same++; break; }
+        return same >= 2;
+    }
     void scale(std::vector<Vertex>& v, uint32_t first, uint32_t count, float anchor) {
         for (uint32_t i = 0; i < count; i++) v[first + i].x = about(v[first + i].x, anchor, k);
     }
