@@ -1,7 +1,6 @@
-xQc4
-MANGLED:t9P$
-MANGLED:Q9qvP
-MANGLED:Q9q@@
+Creature
+WeaponShield
+Weapon2
 WeaponObject
 Weapon1
 WeaponInterface
@@ -134,6 +133,7 @@ MonsterTrigger
 FrostStormIceShard
 RainOfFireSpell
 Vehicle
+Wheel
 Agony
 Amphian
 Arenabeast
@@ -161,6 +161,7 @@ TormentBridge
 CastBadger
 Bubo
 DiseaseProjectile
+Cazic
 Catapult
 Clockwork
 BoltGoRound
@@ -170,6 +171,7 @@ FatCyclops
 FemaleDarkElf
 MaleDarkElf
 Demon
+RedDragon
 FireBomblet
 Gnaw
 GnawSpawn
@@ -383,8 +385,6 @@ LightningStrikeSpell
 SkillConeOfShock
 SpellConeOfShock
 SmokeGen
-MANGLED:Q3`bS
-MANGLED:Q3EbS
 type_info
 bad_cast
 bad_typeid
