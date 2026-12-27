@@ -101,9 +101,6 @@ What can be done with the tools here:
   ([docs/issues/field-claims-audit.md](docs/issues/field-claims-audit.md) section 6.3);
   the false function starts `tools/ps2elf.py` makes
   ([docs/issues/vtable-labels.md](docs/issues/vtable-labels.md)).
-- **A small first task**: `rtti_classes.txt` holds six strings that are not class names
-  and lacks six classes that `vtables.txt` has
-  ([docs/issues/vtable-labels.md](docs/issues/vtable-labels.md) names them).
 - **Names**: pick an area from [docs/STATUS.md](docs/STATUS.md). `netlib` has the most
   left, with 400 of 2,066 functions named.
 
