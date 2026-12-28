@@ -221,7 +221,7 @@ vertices of such primitives in the GS model, by what they are:
 
 | What | Known by | Becomes |
 |---|---|---|
-| 3-D geometry | kicked by VU1, not a sprite | untouched |
+| 3-D geometry | kicked by VU1, not a sprite | untouched, but for the tiles of the map (EDGE below) |
 | particles | sprites kicked by VU1 (2,521,389 in the fight session) | narrowed by k about their own centre |
 | glows, other depth-tested sprites built on the CPU | path 1, depth test other than "always" | narrowed about their own centre |
 | menus, text, dialogue, message boxes, the title's logo | built on the CPU, depth test "always" | scaled by k about the middle of the screen: the 4:3 layout, centred |
@@ -237,10 +237,18 @@ the DMA tag where the range begins:
 
 | Kind | Functions | Becomes |
 |---|---|---|
-| EDGE | `hud_drawPlayerStatus` 0x1d9cd4, `hud_drawGold` 0x1dc708, `hud_drawCompass` 0x1df720, `minimap_draw` 0x1e42e0, `hud_spellSelect` 0x1dd270 | what one call draws is split into clusters along x (gaps over 32 layout pixels); a cluster whose middle is in the left third keeps its distance to the left edge, one in the right third to the right edge, the rest stays centred. The player's name, bars, frame and level badge are one cluster |
+| EDGE | `hud_drawPlayerStatus` 0x1d9cd4, `hud_drawGold` 0x1dc708, `hud_drawCompass` 0x1df720, `minimap_draw` 0x1e42e0, `hud_spellSelect` 0x1dd270 | what one call draws is split into clusters along x (gaps over 32 layout pixels); a cluster whose middle is in the left third keeps its distance to the left edge, one in the right third to the right edge, the rest stays centred. The player's name, bars, frame and level badge are one cluster; the map's tiles, which VU1 kicks, are one with the markers the CPU puts on them |
 | WORLD | `world_drawObjects` 0x14b168 (names over heads, floating numbers, prompts) | each cluster narrowed about its own middle: the place is the projection's |
-| BILLBOARD | `glow_draw` 0x1907d0, `particle_drawHaze` 0x18fe18 | each sprite, strip or fan narrowed about its own middle |
-| MENU3D | `inventory_drawTask` 0x1c1108, `stats_task` 0x1d1bc0 | the figure is projected 4:3 (k is not applied inside these tasks) and all of it centred like the menu round it |
+| BILLBOARD | `glow_draw` 0x1907d0, `particle_drawHaze` 0x18fe18 | each sprite, quad, strip or fan narrowed about its own middle (one PRIM can hold many quads) |
+| MENU3D | `inventory_drawTask` 0x1c1108, `stats_task` 0x1d1bc0 | the figure is projected 4:3 (k is not applied inside these tasks) and all of it centred like the menu round it; with `fill_menus` its background goes on to the sides (below) |
+
+**The inventory's sides** (`fill_menus`, `Gs::carry_on`). The menu stays 4:3 in the middle; what was black
+beside it is filled from its own background. That is a wall (the left half, from line 106 down), an arch
+(the right half) and, over the wall, a frame the tabs hang in. The wall and the arch are drawn once more
+beyond their edge, mirrored, and the wall once more upwards; of the frame its two rails go on. Nothing is
+stretched except the rails' first column, and panels and text stay where they are. A mirrored copy is as
+wide as its half, so at most half the menu's width is filled on each side. The same option leaves out the
+row where the two halves of a see-through box overlap (the button help: a line through the "Back" box).
 
 A scissor round 2-D things (the bars are cut to their length by one) moves with them.
 
@@ -251,10 +259,12 @@ both are measured from the middle), the first level (HUD at the left edge), the 
 menu (box centred, its bottom strip across), the load screen, a cutscene (letterbox
 across), the fight; at 21:9 with the fix-set build as merged with the films and the
 network (`shots-219/`): the publisher's logo, both films, title, menus, character
-creation, first level. **Not seen:** the inventory (MENU3D), the compass and the map
+creation, first level. **Not seen:** the inventory (MENU3D), the compass
 (EDGE), a second player's status at the right edge, names over heads (WORLD): no script
 opens them; trails (their width is made in the vertex program, doubled in x for the
 buffer, and is 1 / k too broad across the screen - not corrected).
+The map was seen later, on Windows: in the corner and in the centre at 16:9, in the
+corner at 21:9.
 
 ## 2. Resolution and edges
 
@@ -281,6 +291,14 @@ buffer, and is 1 / k too broad across the screen - not corrected).
   textures drawn by sprites are held whole. 154 parts in the first level, 6 made again.
   The shader takes the mip level from the coordinate before the weave and the region
   wraps break it up (`textureGrad`).
+- **Smooth interface art** (`smooth_interface`). The game's letters, icons and box pieces are small
+  pictures, and enlarged they were square texels: woven art is read one texel at a time, and the filter
+  cannot be used across its two fields. For the sprites of the 2-D layer the shader now reads the sixteen
+  texels round the place, takes a cubic B-spline through them (it rounds the steps of a slanted edge) and
+  makes it steeper within the range of the texels next to the place (it keeps the edge sharp). The result
+  never leaves that range. Nothing outside the sprite's own rectangle is read (`Vertex::texels_wide`,
+  `texels_high`, `corner`), or a letter would pick up its neighbour on the page. A picture the art pack
+  replaces is drawn from the pack as before. The glyphs are still the game's: no detail is added.
 - **No interlace artefacts.** Three things. The half-line of `XYOFFSET` was already
   dropped and interface art already woven from its two fields. Found now: **HUD text and
   one bar hopped by two lines sixty times a second.** The game draws one field per frame:
@@ -371,11 +389,13 @@ keys, each also an option (`tools/recomp/app/settings.h`):
 | `antialiasing` / `--antialiasing` | off, 2, 4, 8 | 4 |
 | `anisotropy` / `--anisotropy` | 1 (off) to 16 | 16 |
 | `mipmaps` / `--mipmaps` | yes, no | yes |
+| `smooth_interface` / `--smooth-interface` | yes, no | yes |
+| `fill_menus` / `--fill-menus` | yes, no; only seen when the view is wider than 4:3 | yes |
 | `art_pack` / `--art-pack DIR` | a pack folder (its `replace` subfolder is found) | none |
 | `art_memory` / `--art-memory MB` | | 3072 |
 | `frame_cap` / `--frame-cap` (`--unpaced` = 0) | 60, 30, 0 | 60 |
 
-`--plain` switches everything off (4:3, no multisampling, no mip maps, no pack): the
+`--plain` switches everything off (4:3, no multisampling, no mip maps, no pack, the interface as square texels): the
 picture as before this work, for comparing with the emulator. A narrower shape than 4:3
 is not made wider than the game: the picture gets bars.
 
@@ -495,8 +515,8 @@ now goes through a Metal layer by default: 12.3.)
 - **A net game between a wide and a 4:3 machine**: argued (it is the case of two
   cameras), not run.
 - **Idle things at the edges beyond 2:1** (section 1.3): said, not solved.
-- **Trails** are 1 / k too broad across the screen; names over heads, the compass, the
-  map, the inventory's figure and a second player's HUD have rules (section 1.4) that no
+- **Trails** are 1 / k too broad across the screen; names over heads, the compass,
+  the inventory's figure and a second player's HUD have rules (section 1.4) that no
   picture has checked.
 - **Texture cells at 32:9** in a large level; the display list's room there.
 - **Alpha-tested edges** (leaves) get nothing from multisampling; alpha-to-coverage was

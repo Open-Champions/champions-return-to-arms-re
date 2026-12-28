@@ -420,6 +420,7 @@ bool Gs::world_run(const uint32_t* data, uint32_t nloop, uint32_t nreg, uint64_t
     if (state_dirty) rebuild_state();
     if (!cur_wide || !cmd_tme || !cmd_fst || !cmd_iip || g_skip_draw) return false;
     if (layout.active() && layout.mode() == Layout::M_MENU3D) return false;    // a figure inside a menu has the game's own projection
+    set_cut(cur_cut[0], cur_cut[1]);
     if (cur.made_by != 0 || cur.weave_half != 0) {
         DrawCmd c = cur;
         c.made_by = 0; c.weave_half = 0;
@@ -444,7 +445,7 @@ bool Gs::world_run(const uint32_t* data, uint32_t nloop, uint32_t nreg, uint64_t
         const float q = persp ? wn / a.w : 1.0f;
         o->s = a.u * q; o->t = a.v * q; o->q = q;
         o->r = (uint8_t)a.c[0]; o->g = (uint8_t)a.c[1]; o->b = (uint8_t)a.c[2]; o->a = (uint8_t)a.c[3];
-        o->fog = (uint8_t)a.fog; o->pad[0] = o->pad[1] = o->pad[2] = 0;
+        o->fog = (uint8_t)a.fog; o->texels_wide = o->texels_high = o->corner = 0;
         o++;
     };
     W v[3];
@@ -560,6 +561,7 @@ void Gs::end_frame(uint64_t number) {
     state_dirty = true;
     frame.number = number;
     frames_ended++;
+    halves.clear();
     if ((frames_ended & 63) == 0) { free_unused_textures(); free_unused_targets(); }
     else if (stats.texture_bytes > texture_budget + (16u << 20)) free_unused_textures();
     int circuit = (pmode & 2) ? 1 : 0;
@@ -1112,7 +1114,7 @@ Gs::Texture* Gs::texture_for(uint64_t tex0, uint64_t texa) {
         known.last_used = frames_ended;
         if (!known.height_known && picture_size) {
             int pw = 0, ph = 0;
-            if (picture_size(tbp, pw, ph)) {
+            if (picture_size(tbp, 1 << tw, 1 << th, pw, ph)) {
                 known.height_known = true;
                 if (ph > 0 && ph <= known.height) known.picture_height = ph;
             }
@@ -1191,7 +1193,7 @@ Gs::Texture* Gs::texture_for(uint64_t tex0, uint64_t texa) {
     stats.texture_bytes += (uint64_t)width * height * 4;
     stats.textures_held = textures.size() + 1;
     int pw = 0, ph = 0;
-    if (picture_size && picture_size(tbp, pw, ph)) {
+    if (picture_size && picture_size(tbp, named_w, named_h, pw, ph)) {
         t.height_known = true;
         if (ph > 0 && ph <= height) t.picture_height = ph;
     }
@@ -1281,7 +1283,7 @@ void Gs::rebuild_state() {
     // the game's own HUD layer switched off: what its draw functions put into the 3-D buffer without a depth test
     if (hide_edge && cur_wide && c.ztst == 1 && layout.mode() == Layout::M_EDGE) g_skip_draw = true;
     if (hide_text && cur_wide && c.ztst == 1 && layout.mode() == Layout::M_TEXT) g_skip_draw = true;
-    if (cur_wide && layout.active() && ((cur_path != 0 && c.ztst == 1) || layout.mode() == Layout::M_MENU3D)) {
+    if (cur_wide && layout.active() && (((cur_path != 0 || layout.mode() == Layout::M_EDGE) && c.ztst == 1) || layout.mode() == Layout::M_MENU3D)) {
         float x0 = (float)c.scissor[0], x1 = (float)c.scissor[2];
         if (layout.scissor(x0, x1)) { c.scissor_moved = true; c.scissor_x[0] = x0; c.scissor_x[1] = x1; }
     }
@@ -1385,6 +1387,7 @@ void Gs::rebuild_state() {
         } else cmd_tme = false;
         if (c.texture && !cur_wide && target.width >= 512) from_view[c.target] = c.tex_is_target && c.tex_size[0] == 1280.0f;
     }
+    cur_cut[0] = c.scissor[1]; cur_cut[1] = c.scissor[3];
     if (have_cmd && same_state(cur, c) ) return;
     if (have_cmd && cur.count) frame.commands.push_back(cur);
     c.first = (uint32_t)frame.vertices.size();
@@ -1481,6 +1484,7 @@ bool Gs::triangle_run(const uint32_t* data, uint32_t nloop, uint32_t nreg, uint6
                     c.count = 0;
                     cur = c;
                 }
+                if (!g_skip_draw) set_cut(cur_cut[0], cur_cut[1]);
                 if (!g_skip_draw && cur.weave_half != 0) {
                     DrawCmd c = cur;
                     c.weave_half = 0;
@@ -1490,9 +1494,9 @@ bool Gs::triangle_run(const uint32_t* data, uint32_t nloop, uint32_t nreg, uint6
                     cur = c;
                 }
                 // In a wide picture the 2-D layer is put back into shape primitive by
-                // primitive (layout.h): everything built on the CPU, and a 3-D figure
-                // inside a menu.  Triangles VU1 kicks otherwise are left as they are.
-                layout_each = cur_wide && layout.active() && (cur_path != 0 || layout.mode() == Layout::M_MENU3D);
+                // primitive (layout.h): everything built on the CPU, a 3-D figure inside a
+                // menu, and the HUD's map.  Triangles VU1 kicks otherwise are left as they are.
+                layout_each = cur_wide && layout.active() && (cur_path != 0 || layout.mode() == Layout::M_MENU3D || layout.mode() == Layout::M_EDGE);
                 tme = cmd_tme; fst = cmd_fst; iip = cmd_iip;
             }
             if (!g_skip_draw) {
@@ -1664,6 +1668,73 @@ void Gs::emit_vertex(const Queued& v, const DrawCmd&, float s, float t, float q,
     frame.vertices.push_back(o);
 }
 
+// The background of a full-screen menu goes on past the edges of its 4:3 picture.  The inventory's is made of a wall
+// (the left half, from line 106 down), an arch (the right half) and, over the wall, a frame the tabs hang in.  Wall and
+// arch are drawn once more beyond their edge, mirrored: stone goes on as stone, the half pillar becomes a whole one; the
+// wall once more upwards from its top, behind the frame.  Of the frame only its two rails go on, as their first column
+// does.  What a tab lays over the wall (the quests' panel) stays where it is.
+// Called when the sprite's six vertices have been laid out.
+void Gs::carry_on() {
+    const size_t first = frame.vertices.size() - 6;
+    Vertex made[6];
+    for (int k = 0; k < 6; k++) made[k] = frame.vertices[first + k];
+    // c0, c1, c2, c1, c3, c2: c0 is the first corner, c3 (the fifth) the one across from it
+    const float x0 = std::min(made[0].x, made[4].x), x1 = std::max(made[0].x, made[4].x);
+    const float y0 = std::min(made[0].y, made[4].y), y1 = std::max(made[0].y, made[4].y);
+    const float middle = layout.width * 0.5f, edge0 = Layout::about(0, middle, layout.k), edge1 = Layout::about(layout.width, middle, layout.k);
+    if (x1 - x0 < (edge1 - edge0) * 0.45f || x1 - x0 > (edge1 - edge0) * 0.55f) return;       // half the screen wide, nothing else
+    const bool left = fabsf(x0 - edge0) < 2, right = fabsf(x1 - edge1) < 2, ground = layout.mode() == Layout::M_MENU3D;
+    auto add = [&](const Vertex (&v)[6]) { for (const Vertex& o : v) frame.vertices.push_back(o); cur.count += 6; };
+    if (ground && (right || (left && y1 - y0 > 200))) {
+        for (Vertex& v : made) v.x = 2 * (left ? x0 : x1) - v.x;
+        add(made);
+        if (left) { for (Vertex& v : made) v.y = 2 * y0 - v.y; add(made); }
+    } else if (!ground && left && y0 < 52 && y1 > 108) {
+        const float rail0 = 55, rail1 = 87;             // the lines the rails lie between
+        const float s = made[0].x < made[4].x ? made[0].s : made[4].s, t0 = made[0].t, slope = (made[4].t - t0) / (made[4].y - made[0].y), top = made[0].y;
+        for (Vertex& v : made) {
+            v.x = v.x < x0 + 1 ? x0 : 2 * x0 - x1;
+            v.y = v.y < y0 + 1 ? rail0 : rail1;
+            v.t = t0 + (v.y - top) * slope;
+            v.s = s;
+            v.texels_wide = 1; v.texels_high = (uint8_t)(rail1 - rail0);
+            v.corner = (uint8_t)(1 | ((v.y == rail0) == (slope > 0) ? 2 : 0));
+        }
+        add(made);
+    }
+}
+
+void Gs::set_cut(int y0, int y1) {
+    if (cur.scissor[1] == y0 && cur.scissor[3] == y1) return;
+    DrawCmd c = cur;
+    c.scissor[1] = y0; c.scissor[3] = y1;
+    if (cur.count) frame.commands.push_back(cur);
+    c.first = (uint32_t)frame.vertices.size();
+    c.count = 0;
+    cur = c;
+}
+
+// The game rounds a scissor edge on an odd line down in one field and up in the other, as it
+// does a picture's place (field_shift in kick).  Woven, that is a line that comes and goes 60
+// times a second where a box's halves meet: an edge that hops by two lines between two frames
+// is held on the line between.
+void Gs::steady_cut(const Queued& a, const Queued& b, int field_shift, int (&y)[2]) {
+    uint64_t key = 1469598103934665603ull;
+    for (uint64_t v : {(uint64_t)(uint32_t)a.x, (uint64_t)(uint32_t)b.x, (uint64_t)(uint32_t)(a.y + field_shift * 16), (uint64_t)(uint32_t)(b.y + field_shift * 16),
+                       (uint64_t)cur.texture, (uint64_t)cur.scissor[0], (uint64_t)cur.scissor[2]}) key = (key ^ v) * 1099511628211ull;
+    if (cuts.size() > 4096) cuts.clear();
+    Cut& c = cuts[key];
+    bool known = c.frame && frames_ended - c.frame <= 2;
+    for (int k = 0; k < 2; k++) {
+        int held = y[k];
+        if (known && abs(y[k] - c.sent[k]) == 2) held = (y[k] + c.sent[k]) / 2;
+        else if (known && y[k] == c.sent[k] && abs(c.held[k] - y[k]) == 1) held = c.held[k];
+        c.sent[k] = y[k];
+        y[k] = c.held[k] = held;
+    }
+    c.frame = frames_ended;
+}
+
 void Gs::kick(bool draw) {
     Queued& v = vq[vcount < 3 ? vcount : 2];
     v.s = cur_s; v.t = cur_t; v.q = cur_q; v.u = cur_u; v.v = cur_v;
@@ -1756,6 +1827,9 @@ void Gs::kick(bool draw) {
                     } else if (dy != 0) { float dv = (t1 - t0) / dy * 0.5f; t0 -= dv; t1 -= dv; }
                     if (dx != 0) { float du = (s1 - s0) / dx * 0.5f; s0 -= du; s1 -= du; }
                 }
+                int cut[2] = {cur_cut[0], cur_cut[1]};
+                if (half != 0 && no_interlace) steady_cut(a, b, field_shift, cut);
+                set_cut(cut[0], cut[1]);
                 if (half != cur.weave_half) {
                     DrawCmd c = cur;
                     c.weave_half = half;
@@ -1765,14 +1839,47 @@ void Gs::kick(bool draw) {
                     cur = c;
                 }
                 Queued c0 = a, c1 = b, c2 = a, c3 = b;
+                // The dark box behind the button help is two rows of corner and edge pieces, and the lower ones begin
+                // one row before the upper ones end: drawn twice, that row is a line through the middle of the box.
+                bool trim_top = false, trim_end = false;
+                if (fill_menus && cur_wide && cur_path != 0 && cur.blend && cur.ztst == 1 && cmd_tme && cmd_fst && !cur.tex_is_target && dy > 2 && dx > 0 && b.rgba[3] < 128) {
+                    float hx0 = (float)a.x, hx1 = (float)b.x, hy0 = (float)a.y + field_shift * 16, hy1 = (float)b.y + field_shift * 16;
+                    for (const Half& h : halves) {
+                        if (h.x0 != hx0 || h.x1 != hx1 || h.alpha != b.rgba[3]) continue;
+                        if (h.y1 - hy0 == 16.0f) trim_top = true;
+                        else if (hy1 - h.y0 == 16.0f) trim_end = true;
+                    }
+                    if (halves.size() < 256) halves.push_back({hx0, hx1, hy0, hy1, b.rgba[3]});
+                }
                 c1.y = a.y; c2.y = b.y;                 // c0 = (ax, ay), c1 = (bx, ay), c2 = (ax, by), c3 = (bx, by)
+                const float row = dy != 0 ? (t1 - t0) / dy : 0;
+                if (trim_top) { c0.y += 16; c1.y += 16; t0 += row; }
+                if (trim_end) { c2.y -= 16; c3.y -= 16; t1 -= row; }
                 if (field_shift) { c0.y += field_shift * 16; c1.y += field_shift * 16; c2.y += field_shift * 16; c3.y += field_shift * 16; }
                 emit_vertex(c0, cur, s0, t0, 1, b.rgba, b.z, b.fog); emit_vertex(c1, cur, s1, t0, 1, b.rgba, b.z, b.fog); emit_vertex(c2, cur, s0, t1, 1, b.rgba, b.z, b.fog);
                 emit_vertex(c1, cur, s1, t0, 1, b.rgba, b.z, b.fog); emit_vertex(c3, cur, s1, t1, 1, b.rgba, b.z, b.fog); emit_vertex(c2, cur, s0, t1, 1, b.rgba, b.z, b.fog);
+                if (cmd_tme && !cur.tex_is_target) {
+                    auto low = [](float a, float b) { return floorf(std::min(a, b) + 0.51f); };
+                    auto high = [](float a, float b) { return floorf(std::max(a, b) + 0.51f); };
+                    float kx = cmd_fst ? 1.0f : cur.st_scale[0], ky = cmd_fst ? 1.0f : cur.st_scale[1];
+                    float wide = high(s0 * kx, s1 * kx) - low(s0 * kx, s1 * kx), tall = high(t0 * ky, t1 * ky) - low(t0 * ky, t1 * ky);
+                    int w = wide >= 1 && wide <= 2047 ? (int)wide : 0, h = tall >= 1 && tall <= 2047 ? (int)tall : 0;
+                    Vertex* made = &frame.vertices[frame.vertices.size() - 6];
+                    for (int k = 0; k < 6; k++) {
+                        made[k].texels_wide = (uint8_t)w;
+                        made[k].texels_high = (uint8_t)h;
+                        made[k].corner = (uint8_t)((made[k].s == std::min(s0, s1) ? 1 : 0) | (made[k].t == std::min(t0, t1) ? 2 : 0) | (w >> 8) << 2 | (h >> 8) << 5);
+                    }
+                }
                 cur.count += 6;
                 if (cur_wide && layout.active())
                     layout.primitive(frame.vertices, (uint32_t)frame.vertices.size() - 6, 6, cur_path, true, cur.ztst == 1, cur.texture != 0, cur.tex_is_target, prim_serial);
+                if (fill_menus && cur_wide && layout.active()) {
+                    if (layout.mode() == Layout::M_MENU3D) menu_seen = frames_ended + 2;
+                    if (menu_seen > frames_ended && cur_path != 0 && cur.ztst == 1 && cur.texture && !cur.tex_is_target) carry_on();
+                }
             } else {
+                set_cut(cur_cut[0], cur_cut[1]);
                 if (cur.weave_half != 0) {
                     DrawCmd c = cur;
                     c.weave_half = 0;

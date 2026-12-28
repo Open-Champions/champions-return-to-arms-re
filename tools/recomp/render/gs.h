@@ -61,6 +61,9 @@ class Gs {
     bool hide_edge = false;
     // ... and its second group: the boss meter, the one-line message and the prompt box (layout.h M_TEXT)
     bool hide_text = false;
+    // a wide picture: what the game's full-screen menus (the inventory) leave black beside them is filled by carrying the
+    // menu's own background on past its edges, and a box's two halves do not cover the same row twice
+    bool fill_menus = false;
     int trace = 0;                      // > 0: print draws to stderr
     bool time_paths = false;
     std::function<void()> on_far_vertex;    // debugging (RTA_GS_FAR): a vertex far outside every surface was drawn
@@ -73,7 +76,7 @@ class Gs {
     uint64_t texture_budget = 96u << 20;    // bytes of RGBA held before idle textures go early
     // Asked once per new texture: the size of the picture in the texture at this TBP0, from
     // the game's own header (false: not known).
-    std::function<bool(uint32_t tbp, int& width, int& height)> picture_size;
+    std::function<bool(uint32_t tbp, int named_w, int named_h, int& width, int& height)> picture_size;
     // Asked once per address when a draw names a texture nothing was sent for: send it
     // (through gif(3, ...)) if the machine still has it.
     std::function<bool(uint32_t tbp)> restore_texture;
@@ -124,6 +127,10 @@ class Gs {
     uint64_t pmode = 0, smode2 = 0, dispfb[2] = {0, 0}, display[2] = {0, 0};
     bool pmode_written = false;         // the game has set PMODE (before that the display is not held back)
     struct Queued { uint32_t x, y, z; float s, t, q; uint32_t u, v; uint8_t rgba[4]; uint8_t fog; };
+    uint64_t menu_seen = 0;             // the frame (+ 2) a full-screen menu's own draw function last drew in
+    struct Half { float x0, x1, y0, y1; uint8_t alpha; };
+    std::vector<Half> halves;           // this frame's see-through sprites
+    void carry_on();
     uint8_t cur_fog = 0;                // the FOG register's coefficient (for vertices that carry none)
     Queued vq[3];
     int vcount = 0;
@@ -197,6 +204,11 @@ class Gs {
     uint32_t cur_approx = 0;            // AP_ bits of the state being drawn with
     std::set<uint32_t> restore_tried;
     int cur_picture_height = 0;
+    int cur_cut[2] = {0, 0};            // the scissor's y0, y1 as sent; cur.scissor differs for some woven sprites
+    struct Cut { uint64_t frame = 0; int sent[2] = {0, 0}, held[2] = {0, 0}; };
+    std::unordered_map<uint64_t, Cut> cuts;     // the scissor each woven sprite had in the last frame
+    void steady_cut(const Queued& a, const Queued& b, int field_shift, int (&y)[2]);
+    void set_cut(int y0, int y1);
     std::unordered_map<uint64_t, Texture> textures;     // by content key
     uint32_t next_texture = 1;
     Texture* texture_for(uint64_t tex0, uint64_t texa);

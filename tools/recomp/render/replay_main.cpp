@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
     // the picture options of the application (docs/issues/native-graphics.md): --aa N, --anisotropy N,
     // --mipmaps, --pack DIR (every frame waits for its pictures), --no-layout
     PictureOptions picture;
-    bool layout = true;
+    bool layout = true, fill_menus = false;
     for (int k = 1; k < argc; k++) {
         std::string a = argv[k];
         auto next = [&]() -> std::string { return k + 1 < argc ? argv[++k] : ""; };
@@ -88,6 +88,8 @@ int main(int argc, char** argv) {
         else if (a == "--aa") picture.samples = atoi(next().c_str());
         else if (a == "--anisotropy") picture.anisotropy = atoi(next().c_str());
         else if (a == "--mipmaps") picture.mipmaps = true;
+        else if (a == "--smooth-interface") picture.smooth_interface = true;
+        else if (a == "--fill-menus") fill_menus = true;
         else if (a == "--pack") { picture.pack = next(); picture.pack_wait = true; }
         else if (a == "--no-layout") layout = false;
         else path = a;
@@ -109,6 +111,7 @@ int main(int argc, char** argv) {
     Renderer renderer;
     renderer.gs.name_textures = !picture.pack.empty();
     renderer.gs.layout.enabled = layout;
+    renderer.gs.fill_menus = fill_menus;
     renderer.gs.weave = weave;
     renderer.gs.no_interlace = !interlace;
     renderer.gs.trace = trace;

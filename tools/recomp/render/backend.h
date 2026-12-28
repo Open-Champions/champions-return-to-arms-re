@@ -22,7 +22,11 @@ struct Vertex {
     float x, y, z;
     float s, t, q;
     uint8_t r, g, b, a;
-    uint8_t fog = 255, pad[3] = {0, 0, 0};      // the GS fog coefficient: 255 leaves the colour, 0 gives the fog colour
+    uint8_t fog = 255;                  // the GS fog coefficient: 255 leaves the colour, 0 gives the fog colour
+    // a sprite's rectangle of texels, for a filter that must not read the picture beside it: how many it is wide and
+    // high (0: not said - not a sprite), the low eight bits; corner: whether THIS vertex is its left (bit 0) and its
+    // top (bit 1) end, then the three high bits of the width and of the height
+    uint8_t texels_wide = 0, texels_high = 0, corner = 0;
 };
 
 enum PrimKind : uint8_t { PK_TRIANGLES, PK_LINES, PK_POINTS };
@@ -128,6 +132,7 @@ struct FrameList {
 struct PictureOptions {
     int samples = 0;                    // multisampling of the 3-D surface: 0 (off), 2, 4, 8
     int anisotropy = 1;                 // largest anisotropy for textures of the 3-D scene; 1 = off
+    bool smooth_interface = false;      // text, boxes and menu art drawn with smooth edges instead of square texels
     bool mipmaps = false;               // mip maps for the game's own textures where the 3-D scene filters them
     std::string pack;                   // a folder of replacement pictures (texpack.h); empty = none
     int pack_memory_mb = 3072;          // video memory the replacement pictures may take
