@@ -48,10 +48,12 @@ uniform vec2 u_target;
 centroid out vec3 v_st;
 centroid out vec4 v_col;
 centroid out float v_fog;
+out vec2 v_pos;
 void main() {
     v_st = a_st;
     v_col = a_col * 255.0;
     v_fog = a_fog;
+    v_pos = a_pos.xy;
     gl_Position = vec4(a_pos.x / u_target.x * 2.0 - 1.0, a_pos.y / u_target.y * 2.0 - 1.0, a_pos.z * 2.0 - 1.0, 1.0);
 }
 )";
@@ -62,6 +64,9 @@ static const char* FRAGMENT_SOURCE = R"(#version 410 core
 centroid in vec3 v_st;
 centroid in vec4 v_col;
 centroid in float v_fog;
+in vec2 v_pos;
+uniform vec4 u_clip;        // the scissor's x0, y0, x1, y1 where it does not lie on whole pixels
+uniform int u_cut;          // whether it has such an edge
 uniform vec4 u_fog;         // fog colour (0..255), on
 uniform sampler2D u_tex;
 uniform int u_textured;
@@ -133,6 +138,18 @@ void main() {
         else pass = a != u_aref;
         if (!pass) discard;
     }
+    gl_SampleMask[0] = -1;
+    if (u_cut != 0) {
+        // by sample and not by gl_ClipDistance: cutting the triangle itself moves its texture
+        // coordinates by a hair, enough to take the neighbouring texel here and there
+        int inside = 0;
+        for (int k = 0; k < gl_NumSamples; k++) {
+            vec2 p = interpolateAtSample(v_pos, k);
+            if (all(greaterThanEqual(p, u_clip.xy)) && all(lessThan(p, u_clip.zw))) inside |= 1 << k;
+        }
+        if (inside == 0) discard;
+        gl_SampleMask[0] = inside;
+    }
     float factor = u_blend_c == 0 ? c.a / 128.0 : (u_blend_c == 1 ? 1.0 : u_fix);
     o_col = vec4(c.rgb / 255.0 * abs(u_blend.x * factor + u_blend.y), c.a / 255.0);
     o_fac = vec4(vec3(abs(u_blend.z * factor + u_blend.w)), 1.0);
@@ -161,7 +178,7 @@ struct GlBackend::Impl {
     GLuint program = 0, present_program = 0, vao = 0, vbo = 0, present_vao = 0;
     GLuint samplers[2][2][2] = {{{0, 0}, {0, 0}}, {{0, 0}, {0, 0}}};     // linear, clamp s, clamp t
     struct Uniforms {
-        GLint target, tex, textured, tfx, tcc, st_scale, tex_size, tex_offset, wrap, region, weave_half, texa, atst, aref, blend, blend_c, fix, fog;
+        GLint target, clip, cut, tex, textured, tfx, tcc, st_scale, tex_size, tex_offset, wrap, region, weave_half, texa, atst, aref, blend, blend_c, fix, fog;
     } u;
     GLint present_rect = -1, present_tex = -1;
     // fbo/colour: what is sampled, copied and shown.  With multisampling the draws go to
@@ -236,7 +253,7 @@ struct GlBackend::Impl {
         program = link(VERTEX_SOURCE, FRAGMENT_SOURCE);
         present_program = link(PRESENT_VERTEX, PRESENT_FRAGMENT);
 #define U(name) u.name = f->glGetUniformLocation(program, "u_" #name)
-        U(target); U(tex); U(textured); U(tfx); U(tcc); U(st_scale); U(tex_size); U(tex_offset); U(wrap); U(region); U(weave_half);
+        U(target); U(clip); U(cut); U(tex); U(textured); U(tfx); U(tcc); U(st_scale); U(tex_size); U(tex_offset); U(wrap); U(region); U(weave_half);
         U(atst); U(aref); U(blend); U(blend_c); U(fix); U(texa); U(fog);
 #undef U
         present_rect = f->glGetUniformLocation(present_program, "u_rect");
@@ -615,9 +632,9 @@ void GlBackend::execute(const FrameList& frame) {
     // (most draws of a frame differ from the one before in their texture and nothing else;
     // set one by one, the twenty-odd calls a draw were most of this thread's time).
     struct Cache {
-        int textured = -1, tfx = -1, tcc = -1, atst = -1, blend_c = -1, wrap[2] = {-1, -1};
+        int textured = -1, tfx = -1, tcc = -1, atst = -1, cut_inside = -1, blend_c = -1, wrap[2] = {-1, -1};
         float st_scale[2] = {NAN, NAN}, tex_size[2] = {NAN, NAN}, tex_offset[2] = {NAN, NAN}, region[4] = {NAN, NAN, NAN, NAN}, weave = NAN;
-        float texa[4] = {NAN, NAN, NAN, NAN}, fog[4] = {NAN, NAN, NAN, NAN}, aref = NAN, blend[4] = {NAN, NAN, NAN, NAN}, fix = NAN;
+        float texa[4] = {NAN, NAN, NAN, NAN}, fog[4] = {NAN, NAN, NAN, NAN}, aref = NAN, blend[4] = {NAN, NAN, NAN, NAN}, fix = NAN, clip[4] = {NAN, NAN, NAN, NAN};
         GLuint texture = ~0u, sampler = ~0u;
         int depth_func = -1, depth_mask = -1, mask_rgb = -1, mask_a = -1, blending = -1, equation = -1, scissor[4] = {-1, -1, -1, -1};
     } cache;
@@ -691,9 +708,24 @@ void GlBackend::execute(const FrameList& frame) {
         }
         target->dirty = true;
         float sx = (float)target->pw / target->lw, sy = (float)target->ph / target->lh;
-        int x0 = (int)(c.scissor[0] * sx + 0.5f), y0 = (int)(c.scissor[1] * sy + 0.5f);
-        int x1 = (int)(c.scissor[2] * sx + 0.5f), y1 = (int)(c.scissor[3] * sy + 0.5f);
-        if (c.scissor_moved) { x0 = (int)(c.scissor_x[0] * sx + 0.5f); x1 = (int)(c.scissor_x[1] * sx + 0.5f); }
+        // The game cuts the middle of a box off exactly where its corner begins.  An edge of the
+        // scissor inside a pixel is cut at its own place (u_clip), like the corner: rounded to a
+        // whole pixel it left a gap or an overlap, a thin line at the seam.
+        const float edge[4] = {(c.scissor_moved ? c.scissor_x[0] : (float)c.scissor[0]) * sx, c.scissor[1] * sy,
+                               (c.scissor_moved ? c.scissor_x[1] : (float)c.scissor[2]) * sx, c.scissor[3] * sy};
+        int cut[4];
+        float clip[4];
+        int cut_inside = 0;
+        for (int k = 0; k < 4; k++) {
+            float whole = floorf(edge[k] + 0.5f);
+            bool inside = fabsf(edge[k] - whole) > 0.01f;
+            cut[k] = (int)(!inside ? whole : k < 2 ? floorf(edge[k]) : ceilf(edge[k]));
+            cut_inside |= inside;
+            clip[k] = inside ? edge[k] / (k & 1 ? sy : sx) : k < 2 ? -1e6f : 1e6f;
+        }
+        const int x0 = cut[0], y0 = cut[1], x1 = cut[2], y1 = cut[3];
+        if (cache.cut_inside != cut_inside) { flush(); cache.cut_inside = cut_inside; f->glUniform1i(g.u.cut, cut_inside); }
+        set4f(g.u.clip, cache.clip, clip[0], clip[1], clip[2], clip[3]);
         {
             int box[4] = {x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0};
             if (memcmp(box, cache.scissor, sizeof box)) { flush(); memcpy(cache.scissor, box, sizeof box); f->glScissor(box[0], box[1], box[2], box[3]); }

@@ -420,6 +420,7 @@ bool Gs::world_run(const uint32_t* data, uint32_t nloop, uint32_t nreg, uint64_t
     if (state_dirty) rebuild_state();
     if (!cur_wide || !cmd_tme || !cmd_fst || !cmd_iip || g_skip_draw) return false;
     if (layout.active() && layout.mode() == Layout::M_MENU3D) return false;    // a figure inside a menu has the game's own projection
+    set_cut(cur_cut[0], cur_cut[1]);
     if (cur.made_by != 0 || cur.weave_half != 0) {
         DrawCmd c = cur;
         c.made_by = 0; c.weave_half = 0;
@@ -1385,6 +1386,7 @@ void Gs::rebuild_state() {
         } else cmd_tme = false;
         if (c.texture && !cur_wide && target.width >= 512) from_view[c.target] = c.tex_is_target && c.tex_size[0] == 1280.0f;
     }
+    cur_cut[0] = c.scissor[1]; cur_cut[1] = c.scissor[3];
     if (have_cmd && same_state(cur, c) ) return;
     if (have_cmd && cur.count) frame.commands.push_back(cur);
     c.first = (uint32_t)frame.vertices.size();
@@ -1481,6 +1483,7 @@ bool Gs::triangle_run(const uint32_t* data, uint32_t nloop, uint32_t nreg, uint6
                     c.count = 0;
                     cur = c;
                 }
+                if (!g_skip_draw) set_cut(cur_cut[0], cur_cut[1]);
                 if (!g_skip_draw && cur.weave_half != 0) {
                     DrawCmd c = cur;
                     c.weave_half = 0;
@@ -1664,6 +1667,37 @@ void Gs::emit_vertex(const Queued& v, const DrawCmd&, float s, float t, float q,
     frame.vertices.push_back(o);
 }
 
+void Gs::set_cut(int y0, int y1) {
+    if (cur.scissor[1] == y0 && cur.scissor[3] == y1) return;
+    DrawCmd c = cur;
+    c.scissor[1] = y0; c.scissor[3] = y1;
+    if (cur.count) frame.commands.push_back(cur);
+    c.first = (uint32_t)frame.vertices.size();
+    c.count = 0;
+    cur = c;
+}
+
+// The game rounds a scissor edge on an odd line down in one field and up in the other, as it
+// does a picture's place (field_shift in kick).  Woven, that is a line that comes and goes 60
+// times a second where a box's halves meet: an edge that hops by two lines between two frames
+// is held on the line between.
+void Gs::steady_cut(const Queued& a, const Queued& b, int field_shift, int (&y)[2]) {
+    uint64_t key = 1469598103934665603ull;
+    for (uint64_t v : {(uint64_t)(uint32_t)a.x, (uint64_t)(uint32_t)b.x, (uint64_t)(uint32_t)(a.y + field_shift * 16), (uint64_t)(uint32_t)(b.y + field_shift * 16),
+                       (uint64_t)cur.texture, (uint64_t)cur.scissor[0], (uint64_t)cur.scissor[2]}) key = (key ^ v) * 1099511628211ull;
+    if (cuts.size() > 4096) cuts.clear();
+    Cut& c = cuts[key];
+    bool known = c.frame && frames_ended - c.frame <= 2;
+    for (int k = 0; k < 2; k++) {
+        int held = y[k];
+        if (known && abs(y[k] - c.sent[k]) == 2) held = (y[k] + c.sent[k]) / 2;
+        else if (known && y[k] == c.sent[k] && abs(c.held[k] - y[k]) == 1) held = c.held[k];
+        c.sent[k] = y[k];
+        y[k] = c.held[k] = held;
+    }
+    c.frame = frames_ended;
+}
+
 void Gs::kick(bool draw) {
     Queued& v = vq[vcount < 3 ? vcount : 2];
     v.s = cur_s; v.t = cur_t; v.q = cur_q; v.u = cur_u; v.v = cur_v;
@@ -1756,6 +1790,9 @@ void Gs::kick(bool draw) {
                     } else if (dy != 0) { float dv = (t1 - t0) / dy * 0.5f; t0 -= dv; t1 -= dv; }
                     if (dx != 0) { float du = (s1 - s0) / dx * 0.5f; s0 -= du; s1 -= du; }
                 }
+                int cut[2] = {cur_cut[0], cur_cut[1]};
+                if (half != 0 && no_interlace) steady_cut(a, b, field_shift, cut);
+                set_cut(cut[0], cut[1]);
                 if (half != cur.weave_half) {
                     DrawCmd c = cur;
                     c.weave_half = half;
@@ -1773,6 +1810,7 @@ void Gs::kick(bool draw) {
                 if (cur_wide && layout.active())
                     layout.primitive(frame.vertices, (uint32_t)frame.vertices.size() - 6, 6, cur_path, true, cur.ztst == 1, cur.texture != 0, cur.tex_is_target, prim_serial);
             } else {
+                set_cut(cur_cut[0], cur_cut[1]);
                 if (cur.weave_half != 0) {
                     DrawCmd c = cur;
                     c.weave_half = 0;
