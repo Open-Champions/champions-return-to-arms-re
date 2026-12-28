@@ -761,6 +761,8 @@ u32 g_packet_next, g_call_number = 1;
 
 u8* iop_ram() { return g_iop; }
 
+const std::string& iop_card_root() { return g_opt.card_root; }
+
 void iop_init(const IopOptions& options) {
     g_opt = options;
     g_iop = (u8*)calloc(0x200000, 1);

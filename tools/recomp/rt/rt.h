@@ -95,6 +95,7 @@ struct IopOptions {
     bool emulator_timing = false;   // answer after the delays the Play! emulator uses
 };
 void iop_init(const IopOptions& options);
+const std::string& iop_card_root();                 // IopOptions::card_root
 void iop_vblank(u64 number);                        // controller buffers
 u32 iop_sif_set_dma(u32 list, u32 count);           // system call 0x77: EE memory to IOP memory
 u8* iop_ram();                                      // 2 MB
