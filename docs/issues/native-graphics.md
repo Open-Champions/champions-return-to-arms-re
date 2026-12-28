@@ -373,6 +373,7 @@ keys, each also an option (`tools/recomp/app/settings.h`):
 | `mipmaps` / `--mipmaps` | yes, no | yes |
 | `art_pack` / `--art-pack DIR` | a pack folder (its `replace` subfolder is found) | none |
 | `art_memory` / `--art-memory MB` | | 3072 |
+| `save_names` / `--save-names` | yes, no: the characters' names in the list of saves (`app/savelist.cpp`) | yes |
 | `frame_cap` / `--frame-cap` (`--unpaced` = 0) | 60, 30, 0 | 60 |
 
 `--plain` switches everything off (4:3, no multisampling, no mip maps, no pack): the
