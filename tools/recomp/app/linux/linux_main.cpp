@@ -311,6 +311,7 @@ struct Screen {
     std::condition_variable done;
     Item items[DEPTH];
     int head = 0, count = 0, limit = DEPTH;
+    bool overtaken_before = false;      // a picture was overtaken and none has been shown since (the drawing thread only)
     double submit_wait_ms = 0;
     app::Pacer* pacer = nullptr;
     double refresh_hz = 60, refresh_ms = 1000.0 / 60, period_ms = 1000.0 / 60;
@@ -533,9 +534,12 @@ struct Screen {
         item->shots.clear();
         bool ahead = pacer && pacer->mode == app::Pacer::AHEAD && timing.due > 0;
         double due = ahead ? timing.due : last_present + period_ms;
-        bool overtaken = ahead && newer_due > 0 && newer_due <= now_ms() + 0.5 * refresh_ms;
+        // Once only until a picture has been shown: where drawing takes longer than a period, the
+        // list behind is due every time, and no picture would be shown again while the game goes on.
+        bool overtaken = ahead && newer_due > 0 && newer_due <= now_ms() + 0.5 * refresh_ms && !overtaken_before;
         bool shown = !opt.offscreen && visible() && cw > 0 && ch > 0 && !overtaken;
         if (opt.set.frame_cap > 0 && opt.set.frame_cap <= 30 && (blanks & 1)) shown = false;
+        if (overtaken || shown) overtaken_before = overtaken;
         double after = 0;
         bool timed = false;
         auto to_window = [&] {

@@ -907,7 +907,9 @@ card has finished before it is asked.
   held to its moment by the clock: exactly 60.000 a second on this 120 Hz display.
 - **No thread waits for another across a swap.** Lists go from the decoder to the
   window's thread through a queue of three; a picture that is overtaken (the one behind
-  it is due as well) is drawn and not shown. A swap that takes long makes that picture
+  it is due as well) is drawn and not shown, but never two without one shown between:
+  where drawing takes longer than a period every picture is overtaken, and the window
+  would stand still while the game goes on. A swap that takes long makes that picture
   late and nothing else.
 - **The controller is read after the wait**, not before it (`rt/runtime.cpp`
   `on_vblank`: the picture sink is called before the controller is read; the sink touches

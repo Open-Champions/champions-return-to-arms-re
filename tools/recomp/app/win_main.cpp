@@ -430,6 +430,7 @@ struct Screen {
     std::condition_variable done;
     Item items[DEPTH];
     int head = 0, count = 0, limit = DEPTH;
+    bool overtaken_before = false;      // a picture was overtaken and none has been shown since (the drawing thread only)
     double submit_wait_ms = 0;                          // time the decoder waited for this thread
     app::Pacer* pacer = nullptr;
     // pacing (as app_main.cpp's Screen; the words there apply)
@@ -705,9 +706,12 @@ struct Screen {
         // swap that waited long, by Windows' own loop while the window is dragged, or by
         // anything else).  This one was drawn - the surfaces and textures the next list
         // builds on are as they have to be - and is not shown.
-        bool overtaken = ahead && newer_due > 0 && newer_due <= now_ms() + 0.5 * refresh_ms;
+        // Once only until a picture has been shown: where drawing takes longer than a period, the
+        // list behind is due every time, and no picture would be shown again while the game goes on.
+        bool overtaken = ahead && newer_due > 0 && newer_due <= now_ms() + 0.5 * refresh_ms && !overtaken_before;
         bool shown = !opt.offscreen && IsWindowVisible(window) && !IsIconic(window) && cw > 0 && ch > 0 && !overtaken;
         if (opt.set.frame_cap > 0 && opt.set.frame_cap <= 30 && (blanks & 1)) shown = false;        // every other picture
+        if (overtaken || shown) overtaken_before = overtaken;
         double after = 0;
         bool timed = false;                             // the swap returned at a refresh of the display
         auto to_window = [&] {
