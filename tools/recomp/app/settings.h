@@ -27,6 +27,7 @@
 //                             spell selector); no = left out of the picture (render/gs.h hide_edge)
 //   game_hud_text = yes       its second group: the boss meter, the one-line message and the
 //                             prompt box (hide_text)
+//   save_names   = yes        the characters' names in the list of saves, before the place (savelist.h)
 //   music_volume = 1          0..1: the game's music alone; speech and effects stay as they are
 //   music.boss   = auto       the player's own music for boss fights (bossmusic.h): auto (on with
 //                             Hardcore or aiming, off in Classic) | on | off;
@@ -59,6 +60,7 @@ struct Settings {
     int art_memory = 3072;
     int frame_cap = 60;
     bool game_hud = true, game_hud_text = true;     // the game's own HUD layer / its boss meter, message and prompt box
+    bool save_names = true;                         // the characters' names in the list of saves
     double music_volume = 1.0;                      // 0..1, the music alone
     std::vector<std::pair<std::string, std::string>> view;     // "view", "view.<mode>.<name>", "controls.*", "world", "world.*", "music.*" lines, for fpview / fpcontrols / fpworld / bossmusic ::setting
 
@@ -88,6 +90,7 @@ struct Settings {
         else if (key == "mipmaps") mipmaps = truth(value);
         else if (key == "art_pack") art_pack = value;
         else if (key == "art_memory") { art_memory = atoi(value.c_str()); if (art_memory < 64) art_memory = 64; }
+        else if (key == "save_names") save_names = truth(value);
         else if (key == "frame_cap") frame_cap = atoi(value.c_str());
         else if (key == "game_hud") game_hud = !(value == "off" || value == "no" || value == "0" || value == "false");
         else if (key == "game_hud_text") game_hud_text = !(value == "off" || value == "no" || value == "0" || value == "false");
@@ -177,6 +180,7 @@ struct Settings {
         fprintf(f, "frame_cap = %d           # pictures a second: 60, 30, or 0 for no cap (the game then runs fast: for measuring only)\n", frame_cap);
         fprintf(f, "game_hud = %s            # the game's own HUD layer (status, gold, compass, minimap, spell selector); no: left out of the picture\n", yes(game_hud));
         fprintf(f, "game_hud_text = %s       # the game's boss meter, one-line message and prompt box\n", yes(game_hud_text));
+        fprintf(f, "save_names = %s          # the characters' names in the list of saves\n", yes(save_names));
         fprintf(f, "music_volume = %.2f      # 0 to 1: the game's music alone (speech and effects stay as they are)\n", music_volume);
         if (views) fprintf(f, "\n# the camera (docs/issues/native-first-person.md): distances in the game's units (a character is about 60 high), angles in degrees\n%s", views);
         fclose(f);

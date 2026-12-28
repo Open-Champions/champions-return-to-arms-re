@@ -47,6 +47,7 @@
 #include "fpworld.h"
 #include "pipeline.h"
 #include "recorder.h"
+#include "savelist.h"
 #include "settings.h"
 #include "testerkit.h"                  // the bug report (F8), the crash report, the build line (F9)
 #include "testerkit_app.h"
@@ -873,7 +874,7 @@ static const char* HELP =
     "        [--stop-after N] [--log FILE] [-- runtime arguments]\n"
     "picture (each also a line of rta-data/settings.txt, which is written with its defaults at the first start):\n"
     "        [--aspect auto|4:3|16:9|16:10|21:9|W:H] [--resolution window|WxH|Nx] [--antialiasing off|2|4|8] [--anisotropy 1..16]\n"
-    "        [--mipmaps yes|no] [--art-pack FOLDER] [--art-memory MB] [--frame-cap 60|30|0] [--plain] [--settings FILE] [--no-settings]\n"
+    "        [--mipmaps yes|no] [--art-pack FOLDER] [--art-memory MB] [--frame-cap 60|30|0] [--save-names yes|no] [--plain] [--settings FILE] [--no-settings]\n"
     "        [--pacing ahead|queued] [--view overhead|action|chase|shoulder|first] [--view-set view.<mode>.<name>=VALUE] [--combat hardcore|off] [--aim look|off]\n"
 #ifdef RTA_NET
     "online: [--server ADDRESS] (or the first line of server.txt beside the program) [--online | --host [CODE] | --join CODE]\n"
@@ -918,6 +919,7 @@ int main(int argc, char** argv) {
         else if (a == "--antialiasing" || a == "--aa") overrides.push_back({"antialiasing", next()});
         else if (a == "--anisotropy") overrides.push_back({"anisotropy", next()});
         else if (a == "--mipmaps") overrides.push_back({"mipmaps", next()});
+        else if (a == "--save-names") overrides.push_back({"save_names", next()});
         else if (a == "--art-pack") overrides.push_back({"art_pack", next()});
         else if (a == "--art-memory") overrides.push_back({"art_memory", next()});
         else if (a == "--frame-cap") overrides.push_back({"frame_cap", next()});
@@ -1131,6 +1133,7 @@ int main(int argc, char** argv) {
     renderer.gs.name_textures = !opt.set.art_pack.empty();
     gfxrt::install();
     fpview::install();
+    savelist::set_names(opt.set.save_names);
     renderer.gs.hide_edge = !opt.set.game_hud;
     renderer.gs.hide_text = !opt.set.game_hud_text;
     gfxrt::set_hud_marks(renderer.gs.hide_edge || renderer.gs.hide_text);

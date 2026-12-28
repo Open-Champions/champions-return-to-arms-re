@@ -115,6 +115,14 @@ space. Real card directory timestamps and locale-dependent display remain
 **Unknown** because the completed slot file does not contain those directory
 metadata bytes.
 
+### Names in the native program
+
+The native program puts the characters' names in front of the place in a populated row ("name - place";
+`tools/recomp/app/savelist.cpp`, option `save_names`). The game keeps only the first 0x70 bytes of a file
+for the list, and the names are further in, so they are read from the host's file: the directory entry
+beside the cached header (0x88d040 + 0x40 * index, name at +0x20) says which. Nothing is written to the
+card. A row too wide for the space before the date ends in dots.
+
 ### Completed slot file check
 
 **Read only:** the existing, previously run Play! rig's
