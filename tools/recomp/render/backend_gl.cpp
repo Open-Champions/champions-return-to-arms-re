@@ -41,6 +41,7 @@ layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_st;
 layout(location = 2) in vec4 a_col;
 layout(location = 3) in float a_fog;
+layout(location = 4) in vec3 a_texels;
 uniform vec2 u_target;
 // centroid: with multisampling a pixel on a triangle's edge is shaded at a place inside the
 // triangle, not at the pixel's centre outside it - where the texture coordinate would run
@@ -49,8 +50,12 @@ centroid out vec3 v_st;
 centroid out vec4 v_col;
 centroid out float v_fog;
 out vec2 v_pos;
+flat out vec2 v_corner;     // a sprite's texture coordinate at one corner, and its size in texels
+flat out vec3 v_texels;
 void main() {
     v_st = a_st;
+    v_corner = a_st.xy;
+    v_texels = a_texels;
     v_col = a_col * 255.0;
     v_fog = a_fog;
     v_pos = a_pos.xy;
@@ -65,6 +70,9 @@ centroid in vec3 v_st;
 centroid in vec4 v_col;
 centroid in float v_fog;
 in vec2 v_pos;
+flat in vec2 v_corner;
+flat in vec3 v_texels;
+uniform int u_smooth;       // interface art: smooth edges in place of square texels
 uniform vec4 u_clip;        // the scissor's x0, y0, x1, y1 where it does not lie on whole pixels
 uniform int u_cut;          // whether it has such an edge
 uniform vec4 u_fog;         // fog colour (0..255), on
@@ -91,6 +99,52 @@ float wrap(float c, int mode, float lo, float hi) {
     if (mode == 3) return float((int(floor(c)) & int(lo)) | int(hi)) + fract(c);
     return c;
 }
+// One texel of the picture as it is seen (x, line), its colour multiplied by its alpha.  Lines of a picture stored as
+// two fields are found in the half they are in; nothing outside the sprite's own rectangle is read.
+vec4 seen(ivec2 p, ivec2 low, ivec2 high) {
+    p = clamp(p, low, high);
+    vec2 at = vec2(p);
+    if (u_weave_half > 0.0) at.y = floor(at.y * 0.5) + mod(at.y, 2.0) * u_weave_half;
+    at.x = wrap(at.x, u_wrap.x, u_region.x, u_region.y);
+    at.y = wrap(at.y, u_wrap.y, u_region.z, u_region.w);
+    ivec2 size = textureSize(u_tex, 0), q = ivec2(floor(at + u_tex_offset + 0.01));
+    if (u_wrap.x == 0) q.x = int(mod(float(q.x), float(size.x)));
+    if (u_wrap.y == 0) q.y = int(mod(float(q.y), float(size.y)));
+    vec4 t = texelFetch(u_tex, clamp(q, ivec2(0), size - 1), 0) * 255.0;
+    if (u_tcc != 0) t.rgb *= t.a / 128.0;
+    return t;
+}
+// The picture enlarged without squares: a curve through the sixteen texels round the place (which rounds the steps of
+// a slanted edge), made steeper inside the range of the texels next to it (which keeps the edge as sharp as before).
+// It never leaves that range, so nothing is drawn that the game's picture has not.
+vec4 smoothed(vec2 tc) {
+    ivec2 low = ivec2(-1000000), high = ivec2(1000000);
+    vec2 corner = floor(v_corner * u_st_scale + 0.51);
+    int ends = int(v_texels.z + 0.5);
+    ivec2 size = ivec2(v_texels.xy + 0.5) + ivec2((ends >> 2 & 7) << 8, (ends >> 5 & 7) << 8);
+    if (size.x > 0) { low.x = int(corner.x) - ((ends & 1) != 0 ? 0 : size.x); high.x = low.x + size.x - 1; }
+    if (size.y > 0) { low.y = int(corner.y) - ((ends & 2) != 0 ? 0 : size.y); high.y = low.y + size.y - 1; }
+    vec2 at = tc - 0.5, f = fract(at);
+    ivec2 base = ivec2(floor(at));
+    vec4 t[16];
+    for (int k = 0; k < 16; k++) t[k] = seen(base + ivec2(k & 3, k >> 2) - 1, low, high);
+    vec2 g = 1.0 - f;
+    vec2 w[4] = vec2[4](g * g * g / 6.0, (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, (4.0 - 6.0 * g * g + 3.0 * g * g * g) / 6.0, f * f * f / 6.0);
+    vec4 sum = vec4(0.0);
+    for (int k = 0; k < 16; k++) sum += t[k] * w[k & 3].x * w[k >> 2].y;
+    vec4 least = vec4(0.0), most = vec4(0.0);
+    for (int n = 0; n < 4; n++) {
+        ivec2 o = ivec2(n & 1, n >> 1);
+        vec4 a = vec4(1e6), b = vec4(-1e6);
+        for (int k = 0; k < 9; k++) { vec4 v = t[(o.y + k / 3) * 4 + o.x + k % 3]; a = min(a, v); b = max(b, v); }
+        float weight = (o.x == 0 ? g.x : f.x) * (o.y == 0 ? g.y : f.y);
+        least += a * weight; most += b * weight;
+    }
+    vec4 span = max(most - least, vec4(0.001));
+    vec4 c = least + span * clamp(((sum - least) / span - 0.5) * 2.2 + 0.5, 0.0, 1.0);
+    if (u_tcc != 0 && c.a > 0.01) c.rgb = min(c.rgb * 128.0 / c.a, 255.0);
+    return c;
+}
 void main() {
     vec4 c = v_col;
     if (u_textured != 0) {
@@ -98,6 +152,9 @@ void main() {
         // how fast the coordinate moves across the screen, taken before the weave and the
         // wraps break it up: the mip level and the anisotropy are chosen from these
         vec2 gx = dFdx(tc), gy = dFdy(tc);
+        vec4 t;
+        if (u_smooth != 0) t = smoothed(tc);
+        else {
         if (u_weave_half > 0.0) {
             float line = floor(tc.y);
             tc.y = floor(line * 0.5) + mod(line, 2.0) * u_weave_half + 0.5;
@@ -109,7 +166,8 @@ void main() {
         }
         tc.x = wrap(tc.x, u_wrap.x, u_region.x, u_region.y);
         tc.y = wrap(tc.y, u_wrap.y, u_region.z, u_region.w);
-        vec4 t = textureGrad(u_tex, (tc + u_tex_offset) / u_tex_size, gx / u_tex_size, gy / u_tex_size) * 255.0;
+        t = textureGrad(u_tex, (tc + u_tex_offset) / u_tex_size, gx / u_tex_size, gy / u_tex_size) * 255.0;
+        }
         if (u_texa.x > 0.5) {
             bool black = u_texa.w > 0.5 && t.r + t.g + t.b < 0.5;
             t.a = (u_texa.x > 1.5 && t.a >= 127.5) ? u_texa.z : (black ? 0.0 : u_texa.y);
@@ -178,7 +236,7 @@ struct GlBackend::Impl {
     GLuint program = 0, present_program = 0, vao = 0, vbo = 0, present_vao = 0;
     GLuint samplers[2][2][2] = {{{0, 0}, {0, 0}}, {{0, 0}, {0, 0}}};     // linear, clamp s, clamp t
     struct Uniforms {
-        GLint target, clip, cut, tex, textured, tfx, tcc, st_scale, tex_size, tex_offset, wrap, region, weave_half, texa, atst, aref, blend, blend_c, fix, fog;
+        GLint smooth_edges, target, clip, cut, tex, textured, tfx, tcc, st_scale, tex_size, tex_offset, wrap, region, weave_half, texa, atst, aref, blend, blend_c, fix, fog;
     } u;
     GLint present_rect = -1, present_tex = -1;
     // fbo/colour: what is sampled, copied and shown.  With multisampling the draws go to
@@ -253,6 +311,7 @@ struct GlBackend::Impl {
         program = link(VERTEX_SOURCE, FRAGMENT_SOURCE);
         present_program = link(PRESENT_VERTEX, PRESENT_FRAGMENT);
 #define U(name) u.name = f->glGetUniformLocation(program, "u_" #name)
+        u.smooth_edges = f->glGetUniformLocation(program, "u_smooth");
         U(target); U(clip); U(cut); U(tex); U(textured); U(tfx); U(tcc); U(st_scale); U(tex_size); U(tex_offset); U(wrap); U(region); U(weave_half);
         U(atst); U(aref); U(blend); U(blend_c); U(fix); U(texa); U(fog);
 #undef U
@@ -271,6 +330,8 @@ struct GlBackend::Impl {
         f->glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vertex), (void*)24);
         f->glEnableVertexAttribArray(3);
         f->glVertexAttribPointer(3, 1, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vertex), (void*)28);
+        f->glEnableVertexAttribArray(4);
+        f->glVertexAttribPointer(4, 3, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(Vertex), (void*)29);
         for (int linear = 0; linear < 2; linear++)
             for (int cs = 0; cs < 2; cs++)
                 for (int ct = 0; ct < 2; ct++) {
@@ -632,7 +693,7 @@ void GlBackend::execute(const FrameList& frame) {
     // (most draws of a frame differ from the one before in their texture and nothing else;
     // set one by one, the twenty-odd calls a draw were most of this thread's time).
     struct Cache {
-        int textured = -1, tfx = -1, tcc = -1, atst = -1, cut_inside = -1, blend_c = -1, wrap[2] = {-1, -1};
+        int smooth_edges = -1, textured = -1, tfx = -1, tcc = -1, atst = -1, cut_inside = -1, blend_c = -1, wrap[2] = {-1, -1};
         float st_scale[2] = {NAN, NAN}, tex_size[2] = {NAN, NAN}, tex_offset[2] = {NAN, NAN}, region[4] = {NAN, NAN, NAN, NAN}, weave = NAN;
         float texa[4] = {NAN, NAN, NAN, NAN}, fog[4] = {NAN, NAN, NAN, NAN}, aref = NAN, blend[4] = {NAN, NAN, NAN, NAN}, fix = NAN, clip[4] = {NAN, NAN, NAN, NAN};
         GLuint texture = ~0u, sampler = ~0u;
@@ -748,6 +809,11 @@ void GlBackend::execute(const FrameList& frame) {
                                       && box[2] <= p.part[2] - 0.5f && box[3] <= p.part[3] - 0.5f);
             if (inside && (p.from_file || linear)) picture = &p;
         }
+        // text, boxes and menu art (sprites without a depth test) that no replacement stands in for
+        bool smooth_edges = g.opt.smooth_interface && name && !c.tex_is_target && c.made_by == 2 && (c.weave_half > 0 || (linear && c.ztst == 1))
+                            && !(picture && picture->from_file);
+        if (smooth_edges) picture = nullptr;
+        set1i(g.u.smooth_edges, cache.smooth_edges, smooth_edges ? 1 : 0);
         if (name && picture) {
             bool clamp_s = !picture->whole || c.wrap[0] != WRAP_REPEAT || picture->texels_w != picture->named_w;
             bool clamp_t = !picture->whole || c.wrap[1] != WRAP_REPEAT || picture->texels_h != picture->named_h;

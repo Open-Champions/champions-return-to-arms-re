@@ -61,6 +61,9 @@ class Gs {
     bool hide_edge = false;
     // ... and its second group: the boss meter, the one-line message and the prompt box (layout.h M_TEXT)
     bool hide_text = false;
+    // a wide picture: what the game's full-screen menus (the inventory) leave black beside them is filled by carrying the
+    // menu's own background on past its edges, and a box's two halves do not cover the same row twice
+    bool fill_menus = false;
     int trace = 0;                      // > 0: print draws to stderr
     bool time_paths = false;
     std::function<void()> on_far_vertex;    // debugging (RTA_GS_FAR): a vertex far outside every surface was drawn
@@ -124,6 +127,10 @@ class Gs {
     uint64_t pmode = 0, smode2 = 0, dispfb[2] = {0, 0}, display[2] = {0, 0};
     bool pmode_written = false;         // the game has set PMODE (before that the display is not held back)
     struct Queued { uint32_t x, y, z; float s, t, q; uint32_t u, v; uint8_t rgba[4]; uint8_t fog; };
+    uint64_t menu_seen = 0;             // the frame (+ 2) a full-screen menu's own draw function last drew in
+    struct Half { float x0, x1, y0, y1; uint8_t alpha; };
+    std::vector<Half> halves;           // this frame's see-through sprites
+    void carry_on();
     uint8_t cur_fog = 0;                // the FOG register's coefficient (for vertices that carry none)
     Queued vq[3];
     int vcount = 0;
