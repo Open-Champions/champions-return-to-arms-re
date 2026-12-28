@@ -136,6 +136,7 @@ def build(args):
              (os.path.join(HERE, 'fpworld.cpp'), rt_flags + ['-I', HERE, '-I', RENDER], 'a_'),
              (os.path.join(HERE, 'soulscombat.cpp'), rt_flags + ['-I', HERE, '-I', RENDER], 'a_'),
              (os.path.join(HERE, 'fpaim.cpp'), rt_flags + ['-I', HERE], 'a_'),  # aiming by looking (fpaim.h)
+             (os.path.join(HERE, 'savelist.cpp'), rt_flags + ['-I', HERE], 'a_'),  # the characters' names in the list of saves (savelist.h)
              (os.path.join(HERE, 'testerkit.cpp'), rt_flags + ['-I', HERE, '-I', RENDER, bw.buildid.define()], 'a_'),  # the bug and crash reports, the build line (testerkit.h)
              (os.path.join(HERE, 'gamestate.cpp'), app_flags, 'a_'),           # the player's own boss music (bossmusic.h)
              (os.path.join(HERE, 'bossmusic.cpp'), app_flags, 'a_')] +

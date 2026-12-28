@@ -29,6 +29,7 @@ APP_MODULES = [
     ('partyscale.cpp', 'rt'),         # Hardcore's party scaling (partyscale.h): its numbers are in Hardcore's room figure
     ('party8.cpp', 'rt_render'),      # the tables sized for four moved at run time (party8.h): app_main.cpp calls party8:: (and its overlay)
     ('fpaim.cpp', 'rt'),              # aiming by looking (fpaim.h)
+    ('savelist.cpp', 'rt'),           # the characters' names in the list of saves (savelist.h)
     ('cinematic.cpp', 'rt'),          # hold to skip a cut scene (cinematic.h)
     ('testerkit.cpp', 'testerkit'),   # the tester's kit (testerkit.h); the build id is buildid.py's
     ('gamestate.cpp', 'plain'),       # the player's own boss music (bossmusic.h): the state reader and the decoders

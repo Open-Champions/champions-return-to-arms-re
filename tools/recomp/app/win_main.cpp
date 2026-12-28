@@ -29,6 +29,7 @@
 //   --anisotropy N      1 (off) to 16 (default);  --mipmaps yes|no  mip maps for the game's textures
 //   --art-pack DIR      replacement pictures (PNG, read by render/png_read.h: no Qt here);
 //                       --art-memory MB (3072)
+//   --save-names yes|no  the characters' names in the list of saves (savelist.h)
 //   --frame-cap N       60 (default), 30, or 0 = --unpaced
 //   --plain             all of that off: 4:3, no multisampling, no mip maps, no pack
 //   --settings FILE, --no-settings;  tests: --no-layout, --art-whole, --art-wait
@@ -95,6 +96,7 @@
 #include "fpworld.h"
 #include "pipeline.h"
 #include "recorder.h"
+#include "savelist.h"
 #include "settings.h"
 #include "testerkit.h"                  // the bug report (F8), the crash report, the build line (F9)
 #include "testerkit_app.h"
@@ -1208,7 +1210,7 @@ static const char* HELP =
     "        [--stop-after N] [--no-log] [-- runtime arguments]\n"
     "picture (each also a line of rta-data\\settings.txt, which is written with its defaults at the first start):\n"
     "        [--aspect auto|4:3|16:9|16:10|21:9|W:H] [--resolution window|WxH|Nx] [--antialiasing off|2|4|8] [--anisotropy 1..16]\n"
-    "        [--mipmaps yes|no] [--art-pack FOLDER] [--art-memory MB] [--frame-cap 60|30|0] [--plain] [--settings FILE] [--no-settings]\n"
+    "        [--mipmaps yes|no] [--art-pack FOLDER] [--art-memory MB] [--frame-cap 60|30|0] [--save-names yes|no] [--plain] [--settings FILE] [--no-settings]\n"
     "        [--pacing ahead|queued]   (queued: the pacing of the first builds - try it when the picture stutters, and say so)\n"
     "        [--view overhead|action|chase|shoulder|first] [--view-set view.<mode>.<name>=VALUE] [--combat hardcore|off] [--aim look|off]   (V switches while the game runs)\n"
 #ifdef RTA_NET
@@ -1258,6 +1260,7 @@ int main(int argc, char** argv) {
         else if (a == "--antialiasing" || a == "--aa") overrides.push_back({"antialiasing", next()});
         else if (a == "--anisotropy") overrides.push_back({"anisotropy", next()});
         else if (a == "--mipmaps") overrides.push_back({"mipmaps", next()});
+        else if (a == "--save-names") overrides.push_back({"save_names", next()});
         else if (a == "--art-pack") overrides.push_back({"art_pack", next()});
         else if (a == "--art-memory") overrides.push_back({"art_memory", next()});
         else if (a == "--frame-cap") overrides.push_back({"frame_cap", next()});
@@ -1469,6 +1472,7 @@ int main(int argc, char** argv) {
     gfxrt::install();
     fpview::install();                                  // (after gfx_rt's: it chains itself in front of the frame hook)
     // the game's own HUD layer and its second group left out, the music's own volume (settings.h; "app option ...")
+    savelist::set_names(opt.set.save_names);
     renderer.gs.hide_edge = !opt.set.game_hud;
     renderer.gs.hide_text = !opt.set.game_hud_text;
     gfxrt::set_hud_marks(renderer.gs.hide_edge || renderer.gs.hide_text);
