@@ -11,6 +11,8 @@
 //   antialiasing = 4          samples per pixel of the 3-D scene: off, 2, 4, 8
 //   anisotropy   = 16         anisotropic filtering of the 3-D scene's textures: 1 (off) to 16
 //   mipmaps      = yes        mip maps for the game's own textures in the 3-D scene
+//   smooth_interface = yes    text, boxes and menu art enlarged with smooth edges, not as square texels
+//   fill_menus   = yes        a wide view: the inventory's background goes on to the window's sides
 //   art_pack     =            a folder of replacement pictures (tools/play-net/README.md,
 //                             "Upscaled art"); empty = found as the Godot scene finds it
 //                             (find_art_pack: $RTA_ART_PACK, else the Play-RTA folder's
@@ -57,6 +59,8 @@ struct Settings {
     bool mipmaps = true;
     std::string art_pack;
     int art_memory = 3072;
+    bool smooth_interface = true;                   // text, boxes and menu art with smooth edges instead of square texels
+    bool fill_menus = true;                         // a full-screen menu's black sides filled from the menu's own edges
     int frame_cap = 60;
     bool game_hud = true, game_hud_text = true;     // the game's own HUD layer / its boss meter, message and prompt box
     double music_volume = 1.0;                      // 0..1, the music alone
@@ -86,6 +90,8 @@ struct Settings {
         else if (key == "antialiasing") samples = (value == "off" || value == "no") ? 0 : atoi(value.c_str());
         else if (key == "anisotropy") { anisotropy = (value == "off" || value == "no") ? 1 : atoi(value.c_str()); if (anisotropy < 1) anisotropy = 1; }
         else if (key == "mipmaps") mipmaps = truth(value);
+        else if (key == "smooth_interface") smooth_interface = truth(value);
+        else if (key == "fill_menus") fill_menus = truth(value);
         else if (key == "art_pack") art_pack = value;
         else if (key == "art_memory") { art_memory = atoi(value.c_str()); if (art_memory < 64) art_memory = 64; }
         else if (key == "frame_cap") frame_cap = atoi(value.c_str());
@@ -101,7 +107,7 @@ struct Settings {
     }
 
     // Everything switched off: the picture as the console makes it, only larger.
-    void plain() { aspect = 4.0 / 3.0; samples = 0; anisotropy = 1; mipmaps = false; art_pack.clear(); }
+    void plain() { aspect = 4.0 / 3.0; samples = 0; anisotropy = 1; mipmaps = false; smooth_interface = fill_menus = false; art_pack.clear(); }
 
     // The art pack when the command line names none, found the way the Godot scene finds it (tools/godot/project/main.gd
     // _art_pack_folder): --art-pack DIR, else $RTA_ART_PACK, else the settings file's art_pack, else the Play-RTA folder's
@@ -172,6 +178,8 @@ struct Settings {
         fprintf(f, "antialiasing = %d         # samples per pixel of the 3-D scene: off, 2, 4, 8\n", samples);
         fprintf(f, "anisotropy = %d          # anisotropic filtering: 1 (off) to 16\n", anisotropy);
         fprintf(f, "mipmaps = %s             # mip maps for the game's own textures in the 3-D scene\n", yes(mipmaps));
+        fprintf(f, "smooth_interface = %s    # text, boxes and menu art enlarged with smooth edges, not as squares\n", yes(smooth_interface));
+        fprintf(f, "fill_menus = %s          # a wide view: the inventory's background goes on to the window's sides\n", yes(fill_menus));
         fprintf(f, "art_pack = %s            # a folder of replacement pictures; empty: the Play-RTA folder's textures/ when there; none: the game's own art\n", art_pack.c_str());
         fprintf(f, "art_memory = %d         # megabytes of video memory the art pack may take\n", art_memory);
         fprintf(f, "frame_cap = %d           # pictures a second: 60, 30, or 0 for no cap (the game then runs fast: for measuring only)\n", frame_cap);

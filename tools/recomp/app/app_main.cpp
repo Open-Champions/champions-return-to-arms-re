@@ -22,6 +22,8 @@
 //   --resolution R      the size the picture is drawn at: window, WxH, or Nx (as --size / --scale)
 //   --antialiasing N    samples per pixel of the 3-D scene: off, 2, 4 (default), 8
 //   --anisotropy N      1 (off) to 16 (default);  --mipmaps yes|no  mip maps for the game's textures
+//   --smooth-interface yes|no   text, boxes and menu art with smooth edges;  --fill-menus yes|no   the
+//                       inventory's background out to the sides of a wide view
 //   --art-pack DIR      replacement pictures named as the emulator build names textures
 //                       (tools/play-net/README.md, "Upscaled art");  --art-memory MB (3072)
 //   --frame-cap N       60 (default), 30, or 0 = --unpaced
@@ -44,7 +46,7 @@
 //   --pacing ahead|queued   how the game is held to one frame per picture (pipeline.h): let go
 //                       by a clock just ahead of each picture's moment (the default), or held
 //                       back through the picture path's hand-overs as it was until 2026-10-12
-//   --plain             all of that off: 4:3, no multisampling, no mip maps, no pack
+//   --plain             all of that off: 4:3, no multisampling, no mip maps, no pack, the interface as it was
 //   --settings FILE, --no-settings;  tests: --no-layout, --art-whole, --art-wait
 //   --volume V          0..1 (default 1); --mute = --volume 0 (the device still runs);
 //                       --no-sound opens no device at all
@@ -738,6 +740,7 @@ class Screen : public QObject {
             picture.samples = opt.set.samples;
             picture.anisotropy = opt.set.anisotropy;
             picture.mipmaps = opt.set.mipmaps;
+            picture.smooth_interface = opt.set.smooth_interface;
             picture.pack = opt.set.art_pack;
             picture.pack_memory_mb = opt.set.art_memory;
             picture.pack_parts = opt.art_parts;
@@ -1623,6 +1626,8 @@ int main(int argc, char** argv) {
         else if (a == "--antialiasing" || a == "--aa") overrides.push_back({"antialiasing", next()});
         else if (a == "--anisotropy") overrides.push_back({"anisotropy", next()});
         else if (a == "--mipmaps") overrides.push_back({"mipmaps", next()});
+        else if (a == "--smooth-interface") overrides.push_back({"smooth_interface", next()});
+        else if (a == "--fill-menus") overrides.push_back({"fill_menus", next()});
         else if (a == "--art-pack") overrides.push_back({"art_pack", next()});
         else if (a == "--art-memory") overrides.push_back({"art_memory", next()});
         else if (a == "--frame-cap") overrides.push_back({"frame_cap", next()});
@@ -1670,7 +1675,7 @@ int main(int argc, char** argv) {
         else if (a == "--help" || a == "-h") {
             printf("picture (each also a line of <data>/settings.txt, see tools/recomp/app/settings.h):\n"
                    "        [--aspect auto|4:3|16:9|16:10|21:9|W:H] [--resolution window|WxH|Nx] [--antialiasing off|2|4|8] [--anisotropy 1..16]\n"
-                   "        [--mipmaps yes|no] [--art-pack DIR] [--art-memory MB] [--frame-cap 60|30|0] [--plain] [--settings FILE] [--no-settings]\n"
+                   "        [--mipmaps yes|no] [--smooth-interface yes|no] [--fill-menus yes|no] [--art-pack DIR] [--art-memory MB] [--frame-cap 60|30|0] [--plain] [--settings FILE] [--no-settings]\n"
                    "        [--view overhead|action|chase|shoulder|first] [--view-set view.<mode>.<name>=VALUE] [--combat hardcore|off]   (V switches while the game runs)\n"
                    "        [--game-hud on|off] [--game-hud-text on|off] [--music-volume 0..1]   (the game's own HUD layer; its boss meter, message and prompt box; the music alone)\n"
                    "        [--boss-music on|off] [--boss-music-dir DIR] [--boss-music-volume 0..1]   (your own music for boss fights: files in <data>/music/boss/)\n"
@@ -1846,6 +1851,7 @@ int main(int argc, char** argv) {
     fpview::install();
     // the game's own HUD layer and its second group left out, the music's own volume (settings.h; "app option ...")
     renderer.gs.hide_edge = !opt.set.game_hud;
+    renderer.gs.fill_menus = opt.set.fill_menus;
     renderer.gs.hide_text = !opt.set.game_hud_text;
     gfxrt::set_hud_marks(renderer.gs.hide_edge || renderer.gs.hide_text);
     if (opt.set.music_volume < 1.0) bossmusic::game_music_volume(opt.set.music_volume);
