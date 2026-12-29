@@ -98,6 +98,7 @@
 // hands its lists to a short queue, and a picture that is overtaken is drawn and not shown.
 #include "app_rt.h"
 #include "backend_gl.h"
+#include "skip.h"
 #include "control.h"
 #include "fpcontrols.h"
 #include "soulscombat.h"
@@ -619,6 +620,7 @@ class Screen : public QObject {
     std::condition_variable done;
     Item items[DEPTH];
     int head = 0, count = 0, limit = DEPTH;
+    render::SceneSkipper skipper;       // leaves the scenes of late pictures out (the drawing thread only)
     bool overtaken_before = false;      // a picture was overtaken and none has been shown since (the drawing thread only)
     double submit_wait_ms = 0;                          // time the decoder waited for this thread
     app::Pacer* pacer = nullptr;
@@ -910,11 +912,12 @@ class Screen : public QObject {
     void draw_one() {
         Item* item;
         double newer_due = -1;                          // the moment of the list behind this one, when there is one
+        const render::FrameList* newer = nullptr;       // ... and that list (nobody touches a list that waits)
         g_stall.taken();
         {
             std::lock_guard<std::mutex> hold(lock);
             item = &items[head];                        // ours until it is counted off below
-            if (count > 1) newer_due = items[(head + 1) % DEPTH].timing.due;
+            if (count > 1) { newer = &items[(head + 1) % DEPTH].frame; newer_due = items[(head + 1) % DEPTH].timing.due; }
         }
         FrameList* frame = &item->frame;
         app::Timing& timing = item->timing;
@@ -944,9 +947,15 @@ class Screen : public QObject {
             int h = 448 * opt.scale, w = (int)std::lround(640 * opt.scale * frame->aspect / (4.0 / 3.0));
             if (h != opt.size_h || w != opt.size_w) { opt.size_w = w; opt.size_h = h; backend->set_output_size(w, h); }
         }
-        soulscombat::overlay(*frame);           // the souls mode's stamina bar and lock-on marker (nothing when it is off)
-        party8::overlay(*frame);                // players 5..8 of a game of five to eight (party8.h; nothing in any other game)
-        testerkit::overlay(*frame);             // the build line, the report box, its notes (testerkit.h; nothing in a test)
+        // Late before it is begun, with the next one waiting: its scene is left out where that leaves no
+        // trace (render/skip.h), so that slow drawing costs pictures and not the game's speed.
+        const bool late = pacer && pacer->mode == app::Pacer::AHEAD && timing.due > 0 && newer && t0 > timing.due + 0.25 * period_ms;
+        const render::SceneSkipper::Result skipped = skipper.pass(*frame, newer, late);
+        if (!skipped.show_stale) {
+            soulscombat::overlay(*frame);           // the souls mode's stamina bar and lock-on marker (nothing when it is off)
+            party8::overlay(*frame);                // players 5..8 of a game of five to eight (party8.h; nothing in any other game)
+            testerkit::overlay(*frame);             // the build line, the report box, its notes (testerkit.h; nothing in a test)
+        }
         backend->execute(*frame);
         vertices += frame->vertices.size();
         commands += frame->commands.size();
@@ -962,10 +971,11 @@ class Screen : public QObject {
         // and textures the next list builds on are as they have to be - and is not shown.
         // Once only until a picture has been shown: where drawing takes longer than a period, the
         // list behind is due every time, and no picture would be shown again while the game goes on.
-        bool overtaken = ahead && newer_due > 0 && newer_due <= now_ms() + 0.5 * refresh_ms && !overtaken_before;
+        bool overtaken = ahead && newer_due > 0 && newer_due <= now_ms() + 0.5 * refresh_ms && !overtaken_before && !skipper.lately();
+        if (skipped.show_stale) overtaken = true;       // what it would show was left out
         bool shown = window && window->exposed.load() && !overtaken;
-        if (opt.set.frame_cap > 0 && opt.set.frame_cap <= 30 && (blanks & 1)) shown = false;        // every other picture
-        if (overtaken || shown) overtaken_before = overtaken;
+        if (opt.set.frame_cap > 0 && opt.set.frame_cap <= 30 && (blanks & 1) && !skipper.lately()) shown = false;        // every other picture
+        if (!skipped.show_stale && (overtaken || shown)) overtaken_before = overtaken;
         double after = 0;
         bool timed = false;                             // the swap returned at a refresh of the display
         bool for_window = false;                        // the window's picture is drawn (through Metal: there was a surface for it)
@@ -988,7 +998,7 @@ class Screen : public QObject {
         // it).  The queued way draws the window's copy after its wait, as it always did.
         if (ahead) {
             if (shown) to_window();
-            gl->glFinish();
+            if (skipped.show_stale && skipped.scene_left_out) gl->glFlush(); else gl->glFinish();
         }
         timing.ready = now_ms();
         if (shown) {
@@ -1208,11 +1218,11 @@ class Screen : public QObject {
             if (pacer && pacer->mode == app::Pacer::AHEAD)
                 printf("; the game is let go %.2f ms ahead of the picture's moment now; a drawn picture was there %.2f ms before its moment on average "
                        "(5th percentile %.2f); %llu of %zu were on screen more than half a refresh late - the longest part then: game %llu, decoder %llu, OpenGL %llu, "
-                       "swap %llu, a wait between them %llu; %llu drawn and not shown (overtaken); the grid was started again %llu times and moved %.1f ms toward the display in all; "
+                       "swap %llu, a wait between them %llu; %llu not shown (overtaken), %llu scenes left out; the grid was started again %llu times and moved %.1f ms toward the display in all; "
                        "the game's thread woke %.2f ms after the time it asked for on average; %llu pictures' moments were set against the display link (%llu refreshes told by it)",
                        pacer->lead_ms.load(), p.slack_mean, p.slack_low, (unsigned long long)p.late, p.pipe.values.size(),
                        (unsigned long long)p.late_by[0], (unsigned long long)p.late_by[1], (unsigned long long)p.late_by[2], (unsigned long long)p.late_by[3],
-                       (unsigned long long)p.late_by[4], (unsigned long long)p.overtaken, (unsigned long long)pacer->resyncs.load(), pacer->slewed_ms.load(),
+                       (unsigned long long)p.late_by[4], (unsigned long long)p.overtaken, (unsigned long long)skipper.left_out, (unsigned long long)pacer->resyncs.load(), pacer->slewed_ms.load(),
                        pacer->wakes.load() ? pacer->woke_late_ms.load() / pacer->wakes.load() : 0.0, (unsigned long long)link_timed,
                        (unsigned long long)g_display.ticks.load());
             printf("\n");
