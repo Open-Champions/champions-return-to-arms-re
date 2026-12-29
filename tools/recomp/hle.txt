@@ -36,3 +36,6 @@
 1868a4   # frustum_testBox (box, plane mask): the test every level chunk, object-grid cell and object box is culled by
 189870   # world_draw (world): the walk over the chunk tree; generated geometry is added behind it
 1887b8   # world_drawChunk (world, chunk, clip flag): one chunk into the display list (counted: drawn, texture cell not loaded)
+# ---- the display page (app/displaymenu.cpp).  Without that file the weak pass-through runs: the game as it is ----
+18e334   # pauseMenu_open: a row "Display..." is put into the pause menu's table
+1a01d0   # menuList_handleInput: the row chosen, and the page's own rows changed
