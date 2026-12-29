@@ -42,11 +42,14 @@ const GUID kIidEnumerator = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D
 const GUID kIidAudioClient = {0x1CB9AD4C, 0xDBFA, 0x4C32, {0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2}};
 const GUID kIidRenderClient = {0xF294ACFC, 0x3146, 0x4483, {0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2}};
 
+std::atomic<int> g_gain{32768};                         // 0..32768; one device plays at a time
+void set_gain(float gain) { g_gain = gain <= 0 ? 0 : gain >= 1 ? 32768 : (int)(gain * 32768.0f + 0.5f); }
+
 class WinDevice : public PullDevice {
 public:
     WinDevice(unsigned rate, unsigned latency_ms, float gain, AudioSource* source)
         : ring_(rate, latency_ms), source_(source), rate_(rate) {
-        gain_ = gain <= 0 ? 0 : gain >= 1 ? 32768 : (int)(gain * 32768.0f + 0.5f);
+        set_gain(gain);
         const char* api = getenv("RTA_SOUND_API");
         force_waveout_ = api && !strcmp(api, "waveout");
         thread_ = std::thread([this] { run(); });
@@ -81,9 +84,10 @@ private:
     void fill(int16_t* out, size_t frames) {
         if (source_) count_.pull(source_, out, frames);
         else ring_.pull(out, frames);
-        if (gain_ == 0) memset(out, 0, frames * 4);
-        else if (gain_ < 32768)
-            for (size_t k = 0; k < frames * 2; k++) out[k] = (int16_t)(((int32_t)out[k] * gain_) >> 15);
+        const int gain = g_gain;
+        if (gain == 0) memset(out, 0, frames * 4);
+        else if (gain < 32768)
+            for (size_t k = 0; k < frames * 2; k++) out[k] = (int16_t)(((int32_t)out[k] * gain) >> 15);
     }
     void started(State state) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -236,7 +240,6 @@ private:
     Ring ring_;
     AudioSource* source_;
     unsigned rate_;
-    int gain_ = 32768;
     bool force_waveout_ = false;
     PullCount count_;
     std::mutex mutex_;
@@ -269,5 +272,9 @@ PullDevice* open_device_puller(unsigned rate, float gain, AudioSource* source) {
     return nullptr;
 }
 
+void set_device_gain(float gain) { set_gain(gain); }
+
 }  // namespace snd
 }  // namespace rta
+
+extern "C" void rta_sound_set_gain(float gain) { rta::snd::set_device_gain(gain); }      // while it plays (app/app_rt.cpp)

@@ -32,6 +32,7 @@
 //                             Hardcore or aiming, off in Classic) | on | off;
 //                             music.boss_dir = the folder (empty: <data>/music/boss/),
 //                             music.boss_volume = 0..1
+//   volume       = 1          0..1: everything the game plays (read by the Windows program)
 //   frame_cap    = 60         pictures a second: 60, 30 (every other picture is shown), or
 //                             0 = no cap (the game then runs as fast as the machine: a
 //                             benchmark, not for playing).  The game itself always counts 60
@@ -59,6 +60,7 @@ struct Settings {
     int art_memory = 3072;
     int frame_cap = 60;
     bool game_hud = true, game_hud_text = true;     // the game's own HUD layer / its boss meter, message and prompt box
+    double volume = 1.0;                            // 0..1, all sound
     double music_volume = 1.0;                      // 0..1, the music alone
     std::vector<std::pair<std::string, std::string>> view;     // "view", "view.<mode>.<name>", "controls.*", "world", "world.*", "music.*" lines, for fpview / fpcontrols / fpworld / bossmusic ::setting
 
@@ -91,6 +93,7 @@ struct Settings {
         else if (key == "frame_cap") frame_cap = atoi(value.c_str());
         else if (key == "game_hud") game_hud = !(value == "off" || value == "no" || value == "0" || value == "false");
         else if (key == "game_hud_text") game_hud_text = !(value == "off" || value == "no" || value == "0" || value == "false");
+        else if (key == "volume") { volume = atof(value.c_str()); volume = volume < 0 ? 0 : volume > 1 ? 1 : volume; }
         else if (key == "music_volume") { music_volume = atof(value.c_str()); music_volume = music_volume < 0 ? 0 : music_volume > 1 ? 1 : music_volume; }
         else if (key == "view" || key.compare(0, 5, "view.") == 0 || key.compare(0, 9, "controls.") == 0 || key.compare(0, 7, "combat.") == 0 || key == "world" || key.compare(0, 6, "world.") == 0 ||
                  key.compare(0, 6, "music.") == 0 || key.compare(0, 10, "cinematic.") == 0)
@@ -177,10 +180,51 @@ struct Settings {
         fprintf(f, "frame_cap = %d           # pictures a second: 60, 30, or 0 for no cap (the game then runs fast: for measuring only)\n", frame_cap);
         fprintf(f, "game_hud = %s            # the game's own HUD layer (status, gold, compass, minimap, spell selector); no: left out of the picture\n", yes(game_hud));
         fprintf(f, "game_hud_text = %s       # the game's boss meter, one-line message and prompt box\n", yes(game_hud_text));
+        fprintf(f, "volume = %.2f            # 0 to 1: everything the game plays\n", volume);
         fprintf(f, "music_volume = %.2f      # 0 to 1: the game's music alone (speech and effects stay as they are)\n", music_volume);
         if (views) fprintf(f, "\n# the camera (docs/issues/native-first-person.md): distances in the game's units (a character is about 60 high), angles in degrees\n%s", views);
         fclose(f);
         return true;
+    }
+
+    // One value of an existing file changed, everything else in it left as it is (a line is added when the key has none).
+    static bool change(const std::string& path, const std::string& key, const std::string& value) {
+        std::string text;
+        if (FILE* f = fopen(path.c_str(), "rb")) {
+            char part[4096];
+            size_t n;
+            while ((n = fread(part, 1, sizeof part, f)) > 0) text.append(part, n);
+            fclose(f);
+        }
+        bool found = false;
+        for (size_t at = 0; at < text.size();) {
+            size_t end = text.find('\n', at);
+            if (end == std::string::npos) end = text.size();
+            size_t hash = text.find('#', at), eq = text.find('=', at);
+            if (hash > end) hash = end;
+            if (eq < hash) {
+                size_t a = text.find_first_not_of(" \t", at), b = text.find_last_not_of(" \t", eq - 1);
+                if (a < eq && text.compare(a, b + 1 - a, key) == 0) {
+                    size_t from = text.find_first_not_of(" \t", eq + 1);
+                    if (from > hash) from = hash;
+                    size_t to = from < hash ? text.find_last_not_of(" \t\r", hash - 1) + 1 : from;
+                    if (to < from) to = from;
+                    std::string put = (from == eq + 1 ? " " : "") + value + (to == hash && hash < end ? " " : "");
+                    text.replace(from, to - from, put);
+                    end += put.size() - (to - from);
+                    found = true;                       // the last of several lines counts: all are changed
+                }
+            }
+            at = end + 1;
+        }
+        if (!found) {
+            if (!text.empty() && text.back() != '\n') text += '\n';
+            text += key + " = " + value + "\n";
+        }
+        FILE* f = fopen(path.c_str(), "wb");
+        if (!f) return false;
+        bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+        return fclose(f) == 0 && ok;
     }
 };
 

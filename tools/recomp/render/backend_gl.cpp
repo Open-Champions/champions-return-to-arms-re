@@ -180,6 +180,7 @@ struct GlBackend::Impl {
     float max_anisotropy = 1.0f;
     GLuint mip_samplers[2][2][2] = {{{0, 0}, {0, 0}}, {{0, 0}, {0, 0}}};     // anisotropic, clamp s, clamp t
     TexPack pack;
+    std::string pack_opened;                            // the folder asked for (its threads read the pack from then on)
     bool replacements_on = true;
     // What is drawn in place of a texture: a replacement picture from the pack, or the
     // texture's own pixels with mip maps - whole, or the part that is drawn with.
@@ -847,11 +848,12 @@ void GlBackend::configure(const PictureOptions& options) {
     if ((float)anisotropy > g.max_anisotropy) anisotropy = (int)g.max_anisotropy;
     g.fig.anisotropy = anisotropy;
     g.make_mip_samplers();
-    if (!options.pack.empty()) {
+    if (!options.pack.empty() && options.pack != g.pack_opened) {
+        g.pack_opened = options.pack;
         g.fig.pack_files = g.pack.open(options.pack);
         if (g.fig.pack_files) g.pack.start(3);
     }
-    // surfaces made before this (none in the application: it is called first)
+    // surfaces made before this (called again when the player changes the picture while the game runs)
     for (auto& entry : g.targets) {
         TargetInfo info;
         info.id = entry.first; info.width = entry.second.lw; info.height = entry.second.lh; info.screen = entry.second.screen;

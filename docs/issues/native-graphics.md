@@ -374,6 +374,12 @@ keys, each also an option (`tools/recomp/app/settings.h`):
 | `art_pack` / `--art-pack DIR` | a pack folder (its `replace` subfolder is found) | none |
 | `art_memory` / `--art-memory MB` | | 3072 |
 | `frame_cap` / `--frame-cap` (`--unpaced` = 0) | 60, 30, 0 | 60 |
+| `volume` / `--volume` (the file's key: Windows program only) | 0 to 1, all sound | 1 |
+
+**In the game** (Windows program): the pause menu has a row `Display...` under `Use Gate Scroll`
+(`tools/recomp/app/displaymenu.cpp`). Its page is a list of the game's own; a change takes
+effect at once and is written into the settings file, whose other lines stay as they are. An option
+on the command line still wins at the next start. The other programs have no such row yet.
 
 `--plain` switches everything off (4:3, no multisampling, no mip maps, no pack): the
 picture as before this work, for comparing with the emulator. A narrower shape than 4:3
