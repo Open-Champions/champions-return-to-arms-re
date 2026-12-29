@@ -37,6 +37,7 @@
 #if defined(__linux__)
 #include "app_rt.h"
 #include "backend_gl.h"
+#include "skip.h"
 #include "gfx_rt.h"
 #include "pad_host.h"
 #include "fpcontrols.h"
@@ -311,6 +312,7 @@ struct Screen {
     std::condition_variable done;
     Item items[DEPTH];
     int head = 0, count = 0, limit = DEPTH;
+    render::SceneSkipper skipper;       // leaves the scenes of late pictures out (the drawing thread only)
     bool overtaken_before = false;      // a picture was overtaken and none has been shown since (the drawing thread only)
     double submit_wait_ms = 0;
     app::Pacer* pacer = nullptr;
@@ -496,11 +498,12 @@ struct Screen {
     void draw() {
         Item* item;
         double newer_due = -1;
+        const render::FrameList* newer = nullptr;       // ... and that list (nobody touches a list that waits)
         {
             std::lock_guard<std::mutex> hold(lock);
             if (count == 0) return;
             item = &items[head];
-            if (count > 1) newer_due = items[(head + 1) % DEPTH].timing.due;
+            if (count > 1) { newer = &items[(head + 1) % DEPTH].frame; newer_due = items[(head + 1) % DEPTH].timing.due; }
         }
         FrameList* frame = &item->frame;
         app::Timing& timing = item->timing;
@@ -524,8 +527,14 @@ struct Screen {
             int h = 448 * opt.scale, w = (int)std::lround(640 * opt.scale * frame->aspect / (4.0 / 3.0));
             if (h != opt.size_h || w != opt.size_w) { opt.size_w = w; opt.size_h = h; backend->set_output_size(w, h); }
         }
-        soulscombat::overlay(*frame);           // the souls mode's stamina bar and lock-on marker (nothing when it is off)
-        testerkit::overlay(*frame);             // the build line, the report box, its notes (testerkit.h; nothing in a test)
+        // Late before it is begun, with the next one waiting: its scene is left out where that leaves no
+        // trace (render/skip.h), so that slow drawing costs pictures and not the game's speed.
+        const bool late = pacer && pacer->mode == app::Pacer::AHEAD && timing.due > 0 && newer && t0 > timing.due + 0.25 * period_ms;
+        const render::SceneSkipper::Result skipped = skipper.pass(*frame, newer, late);
+        if (!skipped.show_stale) {
+            soulscombat::overlay(*frame);           // the souls mode's stamina bar and lock-on marker (nothing when it is off)
+            testerkit::overlay(*frame);             // the build line, the report box, its notes (testerkit.h; nothing in a test)
+        }
         backend->execute(*frame);
         vertices += frame->vertices.size();
         commands += frame->commands.size();
@@ -536,10 +545,11 @@ struct Screen {
         double due = ahead ? timing.due : last_present + period_ms;
         // Once only until a picture has been shown: where drawing takes longer than a period, the
         // list behind is due every time, and no picture would be shown again while the game goes on.
-        bool overtaken = ahead && newer_due > 0 && newer_due <= now_ms() + 0.5 * refresh_ms && !overtaken_before;
+        bool overtaken = ahead && newer_due > 0 && newer_due <= now_ms() + 0.5 * refresh_ms && !overtaken_before && !skipper.lately();
+        if (skipped.show_stale) overtaken = true;       // what it would show was left out
         bool shown = !opt.offscreen && visible() && cw > 0 && ch > 0 && !overtaken;
-        if (opt.set.frame_cap > 0 && opt.set.frame_cap <= 30 && (blanks & 1)) shown = false;
-        if (overtaken || shown) overtaken_before = overtaken;
+        if (opt.set.frame_cap > 0 && opt.set.frame_cap <= 30 && (blanks & 1) && !skipper.lately()) shown = false;
+        if (!skipped.show_stale && (overtaken || shown)) overtaken_before = overtaken;
         double after = 0;
         bool timed = false;
         auto to_window = [&] {
@@ -548,7 +558,7 @@ struct Screen {
         };
         if (ahead) {
             if (shown) to_window();
-            f->glFinish();
+            if (skipped.show_stale && skipped.scene_left_out) f->glFlush(); else f->glFinish();
         }
         timing.ready = now_ms();
         if (shown) {
@@ -650,9 +660,9 @@ struct Screen {
                    p.game / n2, p.decode / n2, p.queue / n2, p.gl / n2, p.to_swap / n2, p.presents ? p.swap_ms / p.presents : 0.0, p.pipe / n2, p.pipe_most);
             if (pacer && pacer->mode == app::Pacer::AHEAD)
                 printf("rta_app: path: the game is let go %.2f ms ahead of the picture's moment now; a drawn picture was there %.2f ms before its moment on average; "
-                       "%llu of %llu were on screen more than half a refresh late; %llu drawn and not shown (overtaken); the grid was started again %llu times and "
+                       "%llu of %llu were on screen more than half a refresh late; %llu not shown (overtaken), %llu scenes left out; the grid was started again %llu times and "
                        "moved %.1f ms toward the display in all; the swaps %s; the game's thread woke %.2f ms after the time it asked for on average\n",
-                       pacer->lead_ms.load(), p.slack / n2, (unsigned long long)p.late, (unsigned long long)p.timed, (unsigned long long)p.overtaken,
+                       pacer->lead_ms.load(), p.slack / n2, (unsigned long long)p.late, (unsigned long long)p.timed, (unsigned long long)p.overtaken, (unsigned long long)skipper.left_out,
                        (unsigned long long)pacer->resyncs.load(), pacer->slewed_ms.load(), swap_waits ? "wait for the display" : "do not wait for the display",
                        pacer->wakes.load() ? pacer->woke_late_ms.load() / pacer->wakes.load() : 0.0);
         }
