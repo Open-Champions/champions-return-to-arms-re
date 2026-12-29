@@ -101,6 +101,7 @@ cannot name a wider one (Ran: the second starts 320 blocks in).
 | `texindex.h` | finds the game's texture headers in main memory (picture heights; the textures a level uploads only once) |
 | `backend.h` | the boundary to a graphics API: `FrameList` (textures as RGBA, targets, draws with complete state, vertices) and `Backend` (four functions) |
 | `backend_gl.h/.cpp` | the OpenGL backend; the only file with graphics calls |
+| `skip.h` | takes the scene of a late picture off its `FrameList` where no later picture needs it; no graphics calls |
 | `renderer.h/.cpp` | the above as one object with the methods of `rta::VideoSink`; includes nothing of the runtime |
 | `stream.h`, `recorder.h` | a file format for what the runtime hands its picture sink, and a sink that records it |
 | `replay_main.cpp` | `rta_replay`: plays a recorded stream without the game: pictures, command lists, texture sheets, timings, the VU1 translation |

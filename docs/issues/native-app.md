@@ -911,6 +911,12 @@ card has finished before it is asked.
   where drawing takes longer than a period every picture is overtaken, and the window
   would stand still while the game goes on. A swap that takes long makes that picture
   late and nothing else.
+- **Drawing that takes longer than a period costs pictures, not the game's speed.** A
+  list that is late before it is begun, with the next one waiting, has its 3-D scene left
+  out (`render/skip.h`), where nothing but the copy to the screen would read it; the list
+  that would show it is not presented. Four scenes in a row at most. Without this the
+  queue fills, the decoder waits, and the game waits for the decoder - and in a lockstep
+  game the other players with it. `--pacing queued` never leaves a scene out.
 - **The controller is read after the wait**, not before it (`rt/runtime.cpp`
   `on_vblank`: the picture sink is called before the controller is read; the sink touches
   nothing of the machine).
