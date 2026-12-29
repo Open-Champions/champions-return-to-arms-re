@@ -11,6 +11,7 @@
 
 std::string rta_sound_figures() __attribute__((weak));     // tools/recomp/sound/sound_rta.cpp
 extern "C" void rta_sound_set_music_gain(float gain) __attribute__((weak));    // tools/recomp/sound/drivers.cpp
+extern "C" void rta_sound_set_gain(float gain) __attribute__((weak));          // tools/recomp/sound/audio_out_win.cpp
 // tools/recomp/app/film.cpp defines these two when it is part of the program
 __attribute__((weak)) bool rta_films_linked() { return false; }
 __attribute__((weak)) void rta_films_report() {}
@@ -35,6 +36,11 @@ bool film_now(uint64_t& key, int& picture, int& width, int& height) { return rta
 bool set_music_volume(double volume) {
     if (!rta_sound_set_music_gain) return false;
     rta_sound_set_music_gain((float)volume);
+    return true;
+}
+bool set_volume(double volume) {
+    if (!rta_sound_set_gain) return false;
+    rta_sound_set_gain((float)volume);
     return true;
 }
 std::string sound_figures() { return rta_sound_figures ? rta_sound_figures() : std::string(); }

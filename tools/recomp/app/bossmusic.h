@@ -42,6 +42,7 @@ namespace bossmusic {
 void set_data_folder(const std::string& data);
 // "music.boss", "music.boss_dir", "music.boss_volume"; false when the key is not one of these.
 bool setting(const char* key, const char* value);
+int mode();                             // music.boss: 1 on, 0 off, -1 auto
 std::string settings_text();
 // The volume of the game's own music the player asked for (the "music_volume" setting, 0..1).  The
 // director turns it down from there while a track plays.  False when the program has no sound library.

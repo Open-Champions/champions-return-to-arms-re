@@ -25,6 +25,7 @@ constexpr Block BLOCKS[] = {
     {0xE1C00, 0xE1C40, "cinematic.h: hold to skip (CINE_BASE; +0x20 + slot x 4, eight slots)"},
     {0xE2000, 0xE2080, "partyscale.h: Hardcore's party scaling (PARTY_BASE)"},
     {0xE2100, 0xE2D80, "soulscombat.cpp: Hardcore's per-player parts of players 5..8 (SOULS_HIGH, the block's layout)"},
+    {0xE3000, 0xE3400, "displaymenu.h: the display page of the pause menu (MENU_BASE)"},
     {0xFF000, 0x100000, "tools/recomp/rt/iop.cpp: RPC packets (PACKETS)"},
 };
 constexpr int COUNT = (int)(sizeof BLOCKS / sizeof BLOCKS[0]);

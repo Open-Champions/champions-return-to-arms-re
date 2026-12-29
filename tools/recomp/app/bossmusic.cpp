@@ -356,6 +356,8 @@ void stop_track() {
 
 void set_data_folder(const std::string& data) { D.data = data; }
 
+int mode() { return D.mode; }
+
 bool setting(const char* key, const char* value) {
     std::string k = key, v = value ? value : "";
     if (k == "music.boss") D.mode = v == "auto" || v.empty() ? -1 : (v == "off" || v == "no" || v == "0" || v == "false") ? 0 : 1;

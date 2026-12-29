@@ -95,6 +95,7 @@
 #include "fpworld.h"
 #include "pipeline.h"
 #include "recorder.h"
+#include "displaymenu.h"
 #include "settings.h"
 #include "testerkit.h"                  // the bug report (F8), the crash report, the build line (F9)
 #include "testerkit_app.h"
@@ -134,7 +135,7 @@ struct Options {
     int window_w = 960, window_h = 720, size_w = 0, size_h = 0, scale = 0;
     bool offscreen = false, unpaced = false, fullscreen = false, no_sound = false, emulator_timing = false, no_log = false, no_films = false;
     bool queued = false;                // --pacing queued: the picture path's hand-overs hold the game back
-    double volume = 1.0;
+    double volume = -1;                 // --volume, --mute; else the settings file's
     std::string test, png, disc, data, elf;
     std::set<uint64_t> at;
     uint64_t stop_after = 0;
@@ -417,7 +418,7 @@ struct Screen {
     bool follow_window = false;                         // the picture is drawn at the window's pixel size
     double view_aspect = 4.0 / 3.0;                     // what the game is asked to make its view for
     UINT dpi = 96;
-    bool is_fullscreen = false;
+    std::atomic<bool> is_fullscreen{false};
     WINDOWPLACEMENT placement;
     DWORD normal_style = 0;
     HANDLE frame_event = nullptr;
@@ -469,6 +470,38 @@ struct Screen {
         GetClientRect(window, &r);
         w = r.right - r.left;
         h = r.bottom - r.top;
+    }
+
+    // the display page's changes (game's thread), taken up before the next picture is drawn (window's thread)
+    PictureOptions picture;                             // what the back end was configured with
+    struct Asked { bool any = false; int samples = 4, anisotropy = 16, frame_cap = 60; double aspect = 0; };
+    Asked asked;
+    void ask(const app::Settings& set) {
+        std::lock_guard<std::mutex> hold(lock);
+        asked.any = true;
+        asked.samples = set.samples; asked.anisotropy = set.anisotropy;
+        asked.frame_cap = set.frame_cap; asked.aspect = set.aspect;
+    }
+    void take_asked() {
+        Asked now;
+        {
+            std::lock_guard<std::mutex> hold(lock);
+            if (!asked.any) return;
+            now = asked;
+            asked.any = false;
+        }
+        if (now.samples != picture.samples || now.anisotropy != picture.anisotropy) {
+            picture.samples = now.samples; picture.anisotropy = now.anisotropy;
+            backend->configure(picture);
+        }
+        opt.set.frame_cap = now.frame_cap;
+        if (now.aspect != opt.aspect) {
+            opt.aspect = now.aspect;
+            // automatic: the window's shape, which draw() looks at; without a window, the shape of the size drawn at
+            double shape = now.aspect > 0 ? now.aspect : opt.offscreen && opt.size_h ? (double)opt.size_w / opt.size_h : 0;
+            view_aspect = shape;
+            if (shape > 0) gfxrt::set_aspect(shape < 4.0 / 3.0 ? 4.0 / 3.0 : shape);
+        }
     }
 
     void toggle_fullscreen() {
@@ -543,7 +576,6 @@ struct Screen {
         }
         backend = new GlBackend;
         {
-            PictureOptions picture;
             picture.samples = opt.set.samples;
             picture.anisotropy = opt.set.anisotropy;
             picture.mipmaps = opt.set.mipmaps;
@@ -670,6 +702,7 @@ struct Screen {
         timing.draw_start = t0;
         if (window_free > timing.decode_end) timing.blocked += std::min(t0, window_free) - timing.decode_end;
         wgl::Functions* f = wgl::functions();
+        take_asked();
         int cw = 0, ch = 0;
         client_size(cw, ch);
         if (!opt.offscreen && opt.aspect == 0 && cw > 0 && ch > 0) {     // the view takes the window's shape
@@ -971,6 +1004,98 @@ LRESULT CALLBACK Screen::proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         break;
     }
     return DefWindowProcW(hwnd, message, wp, lp);
+}
+
+// The rows of the pause menu's display page (displaymenu.h).  `now` is the page's own copy of the settings; every change
+// is taken up at once and written to `file` (empty: not kept).
+static void offer_display_page(const app::Settings& start, double volume, const std::string& file, bool silent) {
+    static app::Settings now;
+    static std::string path;
+    static int boss;
+    now = start;
+    now.volume = std::clamp(volume, 0.0, 1.0);
+    path = file;
+    boss = bossmusic::mode();
+    auto keep = [](const char* key, const std::string& value) {
+        if (!path.empty() && !app::Settings::change(path, key, value)) log_line("cannot write the settings file " + path);
+        log_line(std::string("display page: ") + key + " = " + value);
+    };
+    auto on_off = [](bool on) { return std::string(on ? "On" : "Off"); };
+    auto yes_no = [](bool on) { return std::string(on ? "yes" : "no"); };
+    // the next of `values` from `current`, round the end; from a value that is not one of them, the first
+    auto next = [](std::vector<int> values, int current, int step) {
+        int n = (int)values.size(), k = 0;
+        while (k < n && values[k] != current) k++;
+        return values[k == n ? 0 : (k + step + n) % n];
+    };
+    struct Quality { const char* name; int samples, anisotropy; };
+    static const Quality QUALITY[] = {{"Low", 0, 1}, {"Medium", 2, 4}, {"High", 4, 16}, {"Highest", 8, 16}};
+    static auto quality = [] { for (int k = 0; k < 4; k++) if (QUALITY[k].samples == now.samples && QUALITY[k].anisotropy == now.anisotropy) return k; return -1; };
+    struct Shape { const char* name; const char* value; };
+    static const Shape SHAPES[] = {{"Automatic", "auto"}, {"4:3", "4:3"}, {"16:9", "16:9"}, {"16:10", "16:10"}, {"21:9", "21:9"}};
+    static auto shape = [] { for (int k = 0; k < 5; k++) if (std::fabs(app::Settings::parse_aspect(SHAPES[k].value) - now.aspect) < 0.001) return k; return -1; };
+    auto keep_samples = [keep] { keep("antialiasing", now.samples ? std::to_string(now.samples) : "off"); };
+    auto keep_anisotropy = [keep] { keep("anisotropy", std::to_string(now.anisotropy)); };
+    auto hud = [] {
+        render::Gs& gs = g_renderer->gs;
+        gs.hide_edge = !now.game_hud;
+        gs.hide_text = !now.game_hud_text;
+        gfxrt::set_hud_marks(gs.hide_edge || gs.hide_text);
+    };
+
+    std::vector<displaymenu::Row> rows;
+    rows.push_back({"Full Screen", [=] { return on_off(g_screen->is_fullscreen); }, [=](int) {
+        keep("fullscreen", yes_no(!g_screen->is_fullscreen));
+        PostMessageW(g_screen->window, MSG_FULLSCREEN, 0, 0);
+    }});
+    rows.push_back({"Picture Quality", [] { int k = quality(); return std::string(k < 0 ? "Custom" : QUALITY[k].name); }, [=](int step) {
+        const Quality& q = QUALITY[next({0, 1, 2, 3}, quality(), step)];
+        now.samples = q.samples; now.anisotropy = q.anisotropy;
+        g_screen->ask(now);
+        keep_samples(); keep_anisotropy();
+    }});
+    rows.push_back({"Edge Smoothing", [] { return now.samples ? std::to_string(now.samples) + "x" : std::string("Off"); }, [=](int step) {
+        now.samples = next({0, 2, 4, 8}, now.samples, step);
+        g_screen->ask(now);
+        keep_samples();
+    }});
+    rows.push_back({"Texture Sharpness", [] { return now.anisotropy > 1 ? std::to_string(now.anisotropy) + "x" : std::string("Off"); }, [=](int step) {
+        now.anisotropy = next({1, 2, 4, 8, 16}, now.anisotropy, step);
+        g_screen->ask(now);
+        keep_anisotropy();
+    }});
+    if (now.frame_cap > 0)                              // (without a cap the game is not paced: a benchmark)
+        rows.push_back({"Frame Rate", [] { return std::string(now.frame_cap <= 30 ? "30" : "60"); }, [=](int) {
+            now.frame_cap = now.frame_cap <= 30 ? 60 : 30;
+            g_screen->ask(now);
+            keep("frame_cap", std::to_string(now.frame_cap));
+        }});
+    rows.push_back({"Camera", [] { std::string name = fpview::mode_name(fpview::mode()); name[0] = (char)toupper(name[0]); return name == "First" ? std::string("First Person") : name; }, [=](int step) {
+        fpview::cycle(step);
+        keep("view", fpview::mode_name(fpview::mode()));
+    }});
+    rows.push_back({"Screen Shape", [] { int k = shape(); return std::string(k < 0 ? "Custom" : SHAPES[k].name); }, [=](int step) {
+        const char* value = SHAPES[next({0, 1, 2, 3, 4}, shape(), step)].value;
+        now.aspect = app::Settings::parse_aspect(value);
+        g_screen->ask(now);
+        keep("aspect", value);
+    }});
+    rows.push_back({"Health and Map", [=] { return on_off(now.game_hud); }, [=](int) { now.game_hud = !now.game_hud; hud(); keep("game_hud", yes_no(now.game_hud)); }});
+    rows.push_back({"Messages", [=] { return on_off(now.game_hud_text); }, [=](int) { now.game_hud_text = !now.game_hud_text; hud(); keep("game_hud_text", yes_no(now.game_hud_text)); }});
+    rows.push_back({"Volume", [] { return std::to_string((int)std::lround(now.volume * 100)) + "%"; }, [=](int step) {
+        now.volume = std::clamp((std::lround(now.volume * 10) + step) / 10.0, 0.0, 1.0);
+        if (!silent) apprt::set_volume(now.volume);     // a test makes no sound, whatever is chosen
+        char text[16];
+        snprintf(text, sizeof text, "%.2f", now.volume);
+        keep("volume", text);
+    }});
+    rows.push_back({"Boss Music", [] { return std::string(boss < 0 ? "Automatic" : boss ? "On" : "Off"); }, [=](int step) {
+        boss = next({-1, 1, 0}, boss, step);
+        const char* value = boss < 0 ? "auto" : boss ? "on" : "off";
+        bossmusic::setting("music.boss", value);
+        keep("music.boss", value);
+    }});
+    displaymenu::set_rows(std::move(rows));
 }
 
 static void final_report() {                            // on the game's thread, when the run ends
@@ -1331,6 +1456,7 @@ int main(int argc, char** argv) {
         opt.size_w = opt.set.size_w; opt.size_h = opt.set.size_h; opt.scale = opt.set.scale;
         opt.aspect = opt.set.aspect;
         opt.unpaced = opt.set.frame_cap <= 0;
+        if (opt.volume < 0) opt.volume = opt.set.volume;
         for (auto& kv : opt.set.view)
             if (!fpview::setting(kv.first.c_str(), kv.second.c_str()) && !fpcontrols::setting(kv.first.c_str(), kv.second.c_str()) && !fpworld::setting(kv.first.c_str(), kv.second.c_str()) &&
                 !fpaim::setting(kv.first.c_str(), kv.second.c_str()) && !soulscombat::setting(kv.first.c_str(), kv.second.c_str()) &&
@@ -1473,6 +1599,9 @@ int main(int argc, char** argv) {
     renderer.gs.hide_text = !opt.set.game_hud_text;
     gfxrt::set_hud_marks(renderer.gs.hide_edge || renderer.gs.hide_text);
     if (opt.set.music_volume < 1.0) bossmusic::game_music_volume(opt.set.music_volume);
+    // "Display..." in the pause menu; its changes are kept in the file the settings came from
+    offer_display_page(opt.set, opt.volume < 0 ? 1.0 : opt.volume, no_settings ? std::string() : settings_later ? opt.data + "\\settings.txt" : opt.settings_file,
+                       opt.no_sound || !opt.test.empty() || opt.offscreen);
     bossmusic::set_data_folder(opt.data);              // the player's boss music: <data>/music/boss/ unless music.boss_dir says otherwise
     // the picture of a look view: its centre on the walking direction, the kick of swings and hits (fpcontrols.h)
     fpview::on_view([](fpview::View& v, Ctx*, void*) {
@@ -1532,7 +1661,7 @@ int main(int argc, char** argv) {
     if (!opt.no_sound) {
         bool silent = !opt.test.empty() || opt.offscreen;       // a test makes no sound, whatever was asked
         char gain[32];
-        snprintf(gain, sizeof gain, "sound-gain=%.3f", silent ? 0.0 : opt.volume < 0 ? 0.0 : opt.volume > 1 ? 1.0 : opt.volume);
+        snprintf(gain, sizeof gain, "sound-gain=%.3f", silent ? 0.0 : opt.volume < 0 ? 1.0 : opt.volume > 1 ? 1.0 : opt.volume);
         args.push_back("--opt"); args.push_back("sound-out=device");
         args.push_back("--opt"); args.push_back(gain);
         // Paced, the sound side runs by itself on the device's clock, as the console's does

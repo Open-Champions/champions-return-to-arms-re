@@ -43,6 +43,7 @@ void interactive_threads();
 // The volume of the game's MUSIC alone, 0..1 (sound/drivers.cpp: stream 2 of the stream driver; speech and effects
 // stay as they are).  False when the program has no sound library.  Any thread.
 bool set_music_volume(double volume);
+bool set_volume(double volume);         // 0..1, all sound, while it plays; false where the device has no such control
 
 bool films_linked();            // app/film.cpp is part of this program (the films play)
 void films_report();
